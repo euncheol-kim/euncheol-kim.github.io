@@ -1,0 +1,375 @@
+---
+title: "XML과 이미지: 확장 가능한 마크업에 이미지를 담고 꺼내는 법"
+desc: "XML은 태그를 직접 정의해서 쓰는 확장 가능한 마크업 언어입니다. XML의 구조와 규칙, HTML·JSON과의 차이를 정리하고, 텍스트 형식인 XML에 이미지를 담는 세 가지 방법(URL 참조, Base64, SVG)과 XML에서 이미지를 다시 뽑아내는 코드를 Java, Kotlin, Python, JavaScript로 정리합니다."
+date: 2026-12-04 01:10
+thumbnail: ./thumbnail.webp
+isHot: false
+isVisible: true
+tags: XML, Markup, Base64, SVG, Image
+---
+
+### 🌱 포스팅 작성 이유
+
+XML은 텍스트로 된 데이터 형식인데, 이미지도 담을 수 있다는 것을 알게 되었습니다. 텍스트 안에 그림이 어떻게 들어가는지, 들어간 이미지는 어떻게 다시 꺼내는지 궁금해져서 XML의 기본 개념부터 함께 정리합니다.
+
+---
+
+## 1. XML이란
+
+XML(eXtensible Markup Language)은 **태그를 직접 정의해서 데이터를 표현하는 마크업 언어**입니다.
+
+### 1.1 마크업이란
+
+마크업(Markup)은 텍스트에 **태그로 의미와 구조를 표시**하는 것입니다. `Kim`이라는 글자만 있으면 그것이 이름인지 회사명인지 알 수 없지만, `<name>Kim</name>`이라고 쓰면 이름이라는 의미가 붙습니다.
+
+### 1.2 무엇이 "확장 가능"한가
+
+이름의 X, eXtensible(확장 가능한)은 **태그를 쓰는 사람이 정의할 수 있다**는 뜻입니다. HTML은 `<p>`, `<img>`, `<table>`처럼 쓸 수 있는 태그가 정해져 있지만, XML에는 정해진 태그가 없습니다. 회원 정보를 담고 싶으면 `<member>`, `<name>`을, 주문 정보를 담고 싶으면 `<order>`, `<price>`를 만들어 쓰면 됩니다.
+
+### 1.3 HTML, JSON과 비교
+
+| | HTML | XML | JSON |
+| --- | --- | --- | --- |
+| 목적 | 화면에 **보여 주기** | 데이터를 **담고 전달하기** | 데이터를 **담고 전달하기** |
+| 태그 | 정해져 있다 | 직접 정의한다 | 태그 없이 키와 값 |
+| 문법 오류 | 브라우저가 너그럽게 넘어간다 | 엄격하다. 규칙을 어기면 파싱이 실패한다 | 엄격하다 |
+| 속성 | 있다 | 있다 | 없다 |
+| 같은 데이터 | `<p>Kim</p>` | `<name>Kim</name>` | `{"name": "Kim"}` |
+
+웹 API에서는 JSON이 더 가볍고 다루기 쉬워 많이 쓰이지만, XML은 지금도 여러 곳에서 쓰입니다. Maven의 `pom.xml`, 안드로이드의 `AndroidManifest.xml` 같은 설정 파일, 사이트맵(`sitemap.xml`)과 RSS, 그리고 이 글에서 볼 SVG 이미지가 모두 XML입니다. Word의 `.docx` 파일도 압축을 풀면 안에 XML 파일들이 들어 있습니다.
+
+---
+
+## 2. XML의 구조
+
+![XML의 구조](./xml_structure.webp)
+
+| 구성 요소 | 설명 | 예 |
+| --- | --- | --- |
+| XML 선언 | 문서 맨 위에 XML 버전과 문자 인코딩을 적는다 | `<?xml version="1.0" encoding="UTF-8"?>` |
+| 요소(Element) | 여는 태그, 내용, 닫는 태그로 이루어진다 | `<name>Kim</name>` |
+| 루트 요소 | 문서 전체를 감싸는 단 하나의 요소 | `<member>…</member>` |
+| 속성(Attribute) | 여는 태그 안에 붙는 `이름="값"` 정보 | `contentType="image/png"` |
+| 텍스트 | 요소 안에 들어가는 내용 | `Kim` |
+
+### 2.1 지켜야 하는 규칙
+
+XML은 문법이 엄격합니다. 다음 규칙을 지킨 문서를 **잘 짜인(Well-formed) 문서**라고 하며, 하나라도 어기면 파서가 문서를 읽지 못합니다.
+
+| 규칙 | 틀린 예 | 맞는 예 |
+| --- | --- | --- |
+| 루트 요소는 하나뿐이다 | `<a/><b/>` | `<root><a/><b/></root>` |
+| 모든 태그는 닫는다 | `<br>` | `<br/>` 또는 `<br></br>` |
+| 대소문자를 구분한다 | `<Name>Kim</name>` | `<name>Kim</name>` |
+| 태그는 올바르게 중첩한다 | `<a><b></a></b>` | `<a><b></b></a>` |
+| 속성 값은 따옴표로 감싼다 | `<image width=200>` | `<image width="200">` |
+| `<`, `&`는 그대로 쓸 수 없다 | `<expr>a < b</expr>` | `<expr>a &lt; b</expr>` |
+
+특수 문자가 많은 내용은 `<![CDATA[ ... ]]>`로 감싸면 그 안의 글자를 마크업으로 해석하지 않고 그대로 텍스트로 다룹니다.
+
+### 2.2 네임스페이스
+
+태그를 직접 정의하다 보면 서로 다른 곳에서 만든 태그의 이름이 겹칠 수 있습니다. 이를 구분하기 위해 태그 이름 앞에 고유한 주소를 붙이는 것이 네임스페이스(Namespace)입니다. `xmlns` 속성으로 선언합니다.
+
+```xml
+<svg xmlns="http://www.w3.org/2000/svg">
+    <circle r="60"/>
+</svg>
+```
+
+이 `<svg>`와 `<circle>`은 "SVG 표준이 정의한 svg, circle"이라는 뜻이 됩니다. 뒤에서 XML 안의 SVG를 찾을 때 이 네임스페이스를 이용합니다.
+
+---
+
+## 3. XML에 이미지를 담는 세 가지 방법
+
+XML은 텍스트입니다. 그런데 PNG, JPEG 같은 이미지는 텍스트가 아닌 **바이너리(Binary) 데이터**, 즉 사람이 읽을 수 없는 바이트의 나열입니다. 그래서 XML에 이미지를 담는 방법은 크게 세 가지로 나뉩니다.
+
+![XML에 이미지를 담는 세 가지 방법](./three_ways.webp)
+
+### 3.1 URL 참조: 위치만 담는다
+
+```xml
+<member>
+    <id>1</id>
+    <name>Kim</name>
+    <profileImage contentType="image/png">
+        <url>https://cdn.example.com/images/profile.png</url>
+    </profileImage>
+</member>
+```
+
+XML 안에는 이미지가 없습니다. 이미지가 **어디에 있는지**만 담고, 실제 이미지는 파일 서버나 객체 저장소(S3 등)에 따로 둡니다. JSON 응답에 이미지 URL을 넣는 것과 같은 방식이고, 실무에서 가장 흔합니다.
+
+### 3.2 Base64: 이미지를 문자열로 바꿔 담는다
+
+이미지 자체를 XML에 넣고 싶다면, 바이너리 데이터를 **텍스트로 바꿔야** 합니다. 이때 쓰는 것이 Base64 인코딩입니다.
+
+```xml
+<profileImage contentType="image/png" encoding="base64">
+    iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPo
+    AAAD6AG1e1JrAAAAEUlEQVQImWNwzHyIFTEMLQkAbgJiwWfE6HUAAAAASUVO
+    RK5CYII=
+</profileImage>
+```
+
+알 수 없는 문자열처럼 보이지만, 8×8 크기의 파란색 PNG 이미지 전체가 들어 있습니다.
+
+![Base64 인코딩과 디코딩](./base64_roundtrip.webp)
+
+Base64는 바이트를 **알파벳 대소문자, 숫자, `+`, `/` 64가지 문자**로만 표현합니다. 이 문자들은 어떤 텍스트 형식에 넣어도 깨지지 않습니다. 보내는 쪽은 바이트를 문자열로 바꾸고(인코딩), 받는 쪽은 문자열을 다시 바이트로 되돌립니다(디코딩). 되돌린 바이트는 원본과 한 바이트도 다르지 않습니다.
+
+Base64 문자열은 대개 `iVBORw0KGgo`처럼 시작하는데, 이는 PNG 파일의 첫 바이트(`89 50 4E 47 …`, PNG의 고유 표시)를 Base64로 바꾼 모양입니다. JPEG는 `/9j/`로 시작합니다.
+
+**대신 크기가 약 33% 커집니다.** Base64는 3바이트를 4글자로 표현하기 때문입니다.
+
+| 원본 이미지 | Base64로 바꾸면 | 늘어난 크기 |
+| --- | --- | --- |
+| 3 바이트 | 4 글자 | +33% |
+| 300 KB | 400 KB | +100 KB |
+| 3 MB | 4 MB | +1 MB |
+
+여기에 줄바꿈 문자와 XML 태그 크기가 더해집니다. 그래서 큰 이미지를 Base64로 API 응답에 넣는 것은 피하는 편이고, 작은 아이콘이나 문서 하나에 모든 것을 담아야 하는 시스템 연동에서 주로 씁니다.
+
+### 3.3 SVG: XML이 곧 이미지다
+
+앞의 두 방법은 "이미지를 XML에 넣는" 방법이었다면, SVG(Scalable Vector Graphics)는 **XML 문법으로 그림 자체를 정의**합니다.
+
+![SVG 코드와 렌더링 결과](./svg_render.webp)
+
+PNG, JPEG는 점(픽셀) 하나하나의 색을 저장하지만, SVG는 "중심이 (100, 100)이고 반지름이 60인 파란 원"처럼 **도형과 좌표**를 저장합니다. 브라우저는 이 정의를 읽고 그때그때 그림을 그리기 때문에, 아무리 확대해도 깨지지 않습니다. 그래서 아이콘, 로고, 그래프에 많이 쓰입니다.
+
+### 3.4 세 가지 방법 비교
+
+| | URL 참조 | Base64 | SVG |
+| --- | --- | --- | --- |
+| XML에 담기는 것 | 이미지의 위치 | 인코딩된 이미지 데이터 | 그림의 정의 |
+| 이미지 자체가 들어 있는가 | 아니다 | 그렇다 | XML 자체가 이미지다 |
+| 외부 저장소 | 필요하다 | 필요 없다 | 필요 없다 |
+| 크기 | 작다 | 원본보다 약 33% 크다 | 그림의 복잡도에 따라 다르다 |
+| 어울리는 곳 | 프로필 사진, 게시글 이미지 | 작은 이미지, 문서 하나로 주고받는 시스템 연동 | 아이콘, 로고, 그래프 |
+
+---
+
+## 4. XML에서 이미지 뽑아내기
+
+이미지를 꺼내는 순서는 세 방법 모두 같습니다. XML을 읽어(파싱) 요소의 트리로 만들고, 이미지가 담긴 요소를 찾은 다음, 담긴 방식에 따라 처리합니다.
+
+![XML에서 이미지를 뽑아내는 흐름](./extract_flow.webp)
+
+세 가지 방식이 모두 들어 있는 다음 XML(`member.xml`)에서 이미지를 꺼내 보겠습니다.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<member>
+  <id>1</id>
+  <name>Kim</name>
+  <coverImage contentType="image/png">
+    <url>https://cdn.example.com/images/cover.png</url>
+  </coverImage>
+  <profileImage contentType="image/png" encoding="base64">
+    iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPo
+    AAAD6AG1e1JrAAAAEUlEQVQImWNwzHyIFTEMLQkAbgJiwWfE6HUAAAAASUVO
+    RK5CYII=
+  </profileImage>
+  <badge>
+    <svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+      <circle cx="100" cy="100" r="60" fill="royalblue"/>
+    </svg>
+  </badge>
+</member>
+```
+
+<CodeTabs>
+
+```java
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+
+class ExtractImages {
+    static final String SVG_NS = "http://www.w3.org/2000/svg";
+
+    public static void main(String[] args) throws Exception {
+        var factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true); // XXE 공격 방지
+        factory.setNamespaceAware(true);
+        Document doc = factory.newDocumentBuilder().parse(new File("member.xml"));
+
+        // 1. URL 참조: 주소만 꺼낸다. 실제 이미지는 이 주소로 내려받는다
+        String url = doc.getElementsByTagName("url").item(0).getTextContent().strip();
+        System.out.println("cover url: " + url);
+
+        // 2. Base64: 문자열을 디코딩해 원래 바이트로 되돌린다 (줄바꿈이 섞여 있어도 MIME 디코더가 처리한다)
+        Element profile = (Element) doc.getElementsByTagName("profileImage").item(0);
+        byte[] png = Base64.getMimeDecoder().decode(profile.getTextContent().strip());
+        Files.write(Path.of("profile.png"), png);
+        System.out.println("profile.png: " + png.length + " bytes");
+
+        // 3. SVG: XML 요소 자체가 이미지이므로 그 요소만 떼어 파일로 저장한다
+        Element svg = (Element) doc.getElementsByTagNameNS(SVG_NS, "svg").item(0);
+        TransformerFactory.newInstance().newTransformer()
+            .transform(new DOMSource(svg), new StreamResult(new File("badge.svg")));
+        System.out.println("badge.svg saved");
+    }
+}
+```
+
+```kotlin
+import java.io.File
+import java.util.Base64
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.transform.TransformerFactory
+import javax.xml.transform.dom.DOMSource
+import javax.xml.transform.stream.StreamResult
+import org.w3c.dom.Element
+
+const val SVG_NS = "http://www.w3.org/2000/svg"
+
+fun main() {
+    val factory = DocumentBuilderFactory.newInstance().apply {
+        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) // XXE 공격 방지
+        isNamespaceAware = true
+    }
+    val doc = factory.newDocumentBuilder().parse(File("member.xml"))
+
+    // 1. URL 참조: 주소만 꺼낸다. 실제 이미지는 이 주소로 내려받는다
+    val url = doc.getElementsByTagName("url").item(0).textContent.trim()
+    println("cover url: $url")
+
+    // 2. Base64: 문자열을 디코딩해 원래 바이트로 되돌린다 (줄바꿈이 섞여 있어도 MIME 디코더가 처리한다)
+    val profile = doc.getElementsByTagName("profileImage").item(0) as Element
+    val png = Base64.getMimeDecoder().decode(profile.textContent.trim())
+    File("profile.png").writeBytes(png)
+    println("profile.png: ${png.size} bytes")
+
+    // 3. SVG: XML 요소 자체가 이미지이므로 그 요소만 떼어 파일로 저장한다
+    val svg = doc.getElementsByTagNameNS(SVG_NS, "svg").item(0) as Element
+    TransformerFactory.newInstance().newTransformer()
+        .transform(DOMSource(svg), StreamResult(File("badge.svg")))
+    println("badge.svg saved")
+}
+```
+
+```python
+import base64
+import xml.etree.ElementTree as ET  # 신뢰할 수 없는 XML이라면 defusedxml을 쓴다
+
+SVG_NS = "http://www.w3.org/2000/svg"
+
+root = ET.parse("member.xml").getroot()
+
+# 1. URL 참조: 주소만 꺼낸다. 실제 이미지는 이 주소로 내려받는다
+url = root.find("coverImage/url").text.strip()
+print("cover url:", url)
+
+# 2. Base64: 공백과 줄바꿈을 걷어 내고 디코딩해 원래 바이트로 되돌린다
+profile = root.find("profileImage")
+png = base64.b64decode("".join(profile.text.split()))
+with open("profile.png", "wb") as f:
+    f.write(png)
+print("profile.png:", len(png), "bytes")
+
+# 3. SVG: XML 요소 자체가 이미지이므로 그 요소만 떼어 파일로 저장한다
+ET.register_namespace("", SVG_NS)
+svg = root.find(f"badge/{{{SVG_NS}}}svg")
+ET.ElementTree(svg).write("badge.svg", encoding="utf-8", xml_declaration=True)
+print("badge.svg saved")
+```
+
+```javascript
+// 브라우저에서 실행하는 모듈 스크립트 (<script type="module">)
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const xml = await (await fetch("/member.xml")).text();
+const doc = new DOMParser().parseFromString(xml, "application/xml");
+
+// 1. URL 참조: 주소만 꺼낸다. <img src>에 그대로 넣으면 브라우저가 내려받는다
+const url = doc.querySelector("coverImage > url").textContent.trim();
+document.querySelector("#cover").src = url;
+
+// 2. Base64: 공백과 줄바꿈을 걷어 내고 디코딩해 바이트로 되돌린 뒤, Blob으로 만들어 화면에 띄운다
+const profile = doc.querySelector("profileImage");
+const base64 = profile.textContent.replace(/\s+/g, "");
+const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+const png = new Blob([bytes], { type: profile.getAttribute("contentType") });
+document.querySelector("#profile").src = URL.createObjectURL(png);
+
+// 3. SVG: 그 요소만 떼어 문자열로 바꾸고, SVG 이미지로 띄운다
+const svg = doc.getElementsByTagNameNS(SVG_NS, "svg")[0];
+const svgText = new XMLSerializer().serializeToString(svg);
+const badge = new Blob([svgText], { type: "image/svg+xml" });
+document.querySelector("#badge").src = URL.createObjectURL(badge);
+```
+
+</CodeTabs>
+
+Java와 Python으로 실행하면 다음과 같이 출력되고, 같은 폴더에 `profile.png`(8×8 PNG)와 `badge.svg`가 만들어집니다. 복원된 `profile.png`는 원본과 바이트 단위로 같습니다.
+
+```text
+cover url: https://cdn.example.com/images/cover.png
+profile.png: 95 bytes
+badge.svg saved
+```
+
+세 방식의 처리를 정리하면 다음과 같습니다.
+
+| 방식 | 찾는 방법 | 꺼내는 방법 |
+| --- | --- | --- |
+| URL 참조 | 태그 이름(`url`) | 주소를 꺼내 HTTP로 내려받는다 |
+| Base64 | 태그 이름(`profileImage`) | 공백과 줄바꿈을 걷어 내고 디코딩한다. 확장자는 `contentType`을 보고 정한다 |
+| SVG | 네임스페이스(`http://www.w3.org/2000/svg`)와 태그 이름(`svg`) | 요소를 통째로 떼어 `.svg` 파일로 저장한다 |
+
+Base64 문자열은 보통 일정한 길이마다 줄이 바뀌어 들어 있습니다. 그대로 디코딩하면 실패할 수 있으므로 공백과 줄바꿈을 먼저 걷어 내거나, Java의 `Base64.getMimeDecoder()`처럼 줄바꿈을 무시하는 디코더를 씁니다.
+
+---
+
+## 5. 주의할 점
+
+### 5.1 신뢰할 수 없는 XML은 안전하게 파싱한다
+
+XML에는 문서 안에서 외부 파일이나 다른 내용을 불러오도록 정의하는 기능(DTD, 엔티티)이 있습니다. 이를 악용하면 서버의 파일을 읽어 내거나(XXE, XML External Entity), 작은 문서가 파싱 중에 거대하게 불어나 메모리를 다 써 버리게(Billion Laughs) 만들 수 있습니다.
+
+외부에서 받은 XML을 파싱할 때는 이 기능을 꺼야 합니다. 앞의 Java, Kotlin 코드에서 `disallow-doctype-decl`을 켠 것이 그 설정이고, Python에서는 표준 라이브러리 대신 `defusedxml`을 쓰는 것이 권장됩니다.
+
+### 5.2 큰 XML은 한 번에 읽지 않는다
+
+앞의 코드는 문서 전체를 메모리에 트리로 올리는 DOM 방식입니다. Base64로 큰 이미지가 여러 개 들어 있는 XML이라면 메모리를 많이 씁니다. 이럴 때는 문서를 앞에서부터 흘려 읽으며 필요한 부분만 처리하는 스트리밍 방식(Java의 StAX, SAX 등)을 씁니다.
+
+### 5.3 contentType을 그대로 믿지 않는다
+
+`contentType="image/png"`는 XML을 만든 쪽이 적어 준 정보일 뿐입니다. 실제로 PNG인지는 디코딩한 바이트의 첫 부분(PNG는 `89 50 4E 47`, JPEG는 `FF D8 FF`)으로 한 번 더 확인하는 것이 안전합니다.
+
+### 5.4 SVG에는 스크립트가 들어갈 수 있다
+
+SVG는 XML이라서 `<script>` 요소나 이벤트 속성을 넣을 수 있습니다. 사용자가 올린 SVG를 그대로 페이지에 넣으면 그 안의 스크립트가 실행될 수 있습니다(XSS). 외부에서 받은 SVG는 `<img>` 태그로만 띄우거나(이 경우 스크립트가 실행되지 않습니다), 위험한 요소를 걸러 낸 뒤 사용합니다.
+
+---
+
+## 6. 마무리
+
+- XML은 태그를 직접 정의해서 데이터를 표현하는 확장 가능한(eXtensible) 마크업 언어다
+- 루트 요소는 하나, 모든 태그는 닫고, 대소문자를 구분하는 등 문법이 엄격하다
+- 이미지는 바이너리라서 XML에 담는 방법이 세 가지로 나뉜다. 위치만 담거나(URL), 문자열로 바꿔 담거나(Base64), XML로 그림 자체를 정의한다(SVG)
+- Base64는 3바이트를 4글자로 표현해 크기가 약 33% 커진다. 디코딩하면 원본과 같은 바이트로 돌아온다
+- 이미지를 꺼낼 때는 XML을 파싱하고, 이미지 요소를 찾고, 방식에 따라 내려받거나, 디코딩하거나, 요소를 떼어 저장한다
+- 외부에서 받은 XML은 XXE를 막도록 파싱하고, 큰 문서는 스트리밍으로, 사용자가 올린 SVG는 스크립트를 경계한다
+
+---
+
+#### 📕 Reference
+
+- W3C, [Extensible Markup Language (XML) 1.0](https://www.w3.org/TR/xml/)
+- W3C, [Namespaces in XML 1.0](https://www.w3.org/TR/xml-names/)
+- W3C, [Scalable Vector Graphics (SVG) 2](https://www.w3.org/TR/SVG2/)
+- IETF, [RFC 4648: The Base16, Base32, and Base64 Data Encodings](https://datatracker.ietf.org/doc/html/rfc4648)
+- OWASP, [XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)
+- Python Documentation, [XML Processing Modules: XML vulnerabilities](https://docs.python.org/3/library/xml.html#xml-vulnerabilities)
+- MDN, [DOMParser](https://developer.mozilla.org/en-US/docs/Web/API/DOMParser), [XMLSerializer](https://developer.mozilla.org/en-US/docs/Web/API/XMLSerializer)
