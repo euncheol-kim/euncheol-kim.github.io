@@ -11,6 +11,8 @@ export const CATEGORY_GROUP_NAMES: Record<string, string> = {
   deploy: 'Deploy',
   cs: 'CS',
   architecture: 'Architecture',
+  engineering_thinking: 'Engineering Thinking',
+  domain_knowledge: 'Domain Knowledge',
   design_pattern: 'Design Pattern',
   programming_language: 'Programming Language',
   skill_sheet: 'Skill Sheet',
@@ -21,7 +23,7 @@ export const CATEGORY_GROUP_NAMES: Record<string, string> = {
 // 여기에 있는 카테고리는 포스트가 없어도 항상 노출되고, 없는 카테고리는 마지막 줄 뒤에 붙는다.
 export const CATEGORY_GROUP_ROWS: string[][] = [
   ['project', 'error_handling', 'ai', 'client', 'server', 'database', 'deploy'],
-  ['cs', 'architecture', 'design_pattern', 'programming_language', 'skill_sheet'],
+  ['cs', 'architecture', 'engineering_thinking', 'domain_knowledge', 'design_pattern', 'programming_language', 'skill_sheet'],
 ];
 
 export const PINNED_CATEGORY_GROUPS = CATEGORY_GROUP_ROWS.flat();
