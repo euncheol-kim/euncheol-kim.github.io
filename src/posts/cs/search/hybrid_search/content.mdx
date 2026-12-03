@@ -1,0 +1,256 @@
+---
+title: "하이브리드 검색(Hybrid Search): 키워드 검색과 벡터 검색을 RRF로 합치기"
+desc: "키워드 검색은 정확한 기술 이름에 강하지만 바꿔 말한 표현을 놓치고, 벡터 검색은 그 반대입니다. Semantic Search가 무엇을 비교하는지, 두 검색의 결과를 왜 점수로 그냥 더할 수 없는지, RRF(Reciprocal Rank Fusion)가 순위만으로 결과를 합치는 방법과 k 값의 의미, Elasticsearch에서 하이브리드 검색을 구성하는 방법까지 정리합니다."
+date: 2026-12-03 23:39
+thumbnail: ./thumbnail.webp
+isHot: false
+isVisible: true
+tags: Search, Hybrid Search, Semantic Search, Vector Search, RRF, BM25
+---
+
+### 🌱 포스팅 작성 이유
+
+[키워드 검색(Keyword Search): 역색인부터 BM25까지, 검색 엔진의 내부 동작](/blog/groups/cs/search/keyword_search)에서 키워드 검색이 어떻게 문서를 찾고 순위를 매기는지 정리했습니다. 그 글의 마지막에서 본 한계는 분명했습니다. `서버 개발자`로 검색하면 `백엔드 엔지니어 모집`은 단어가 하나도 겹치지 않아 결과에서 빠집니다.
+
+이 한계를 보완하는 것이 의미 기반 검색(Semantic Search)이지만, 그렇다고 키워드 검색을 버리지는 않습니다. 둘을 함께 돌리고 결과를 하나로 합치는 것이 하이브리드 검색(Hybrid Search)입니다. 이 글은 키워드 검색 글에서 이어지며, 같은 채용 공고 예시를 씁니다.
+
+---
+
+## 1. 키워드 검색이 놓치는 것
+
+키워드 검색은 검색어와 문서에 **같은 토큰이 있는가**를 봅니다. 이를 어휘적 일치(Lexical Matching)라고 합니다. 사용자가 `서버 개발자`로 검색한다고 하겠습니다.
+
+| 공고 | 키워드 일치 | 실제로 사용자가 원하는 공고인가 |
+| --- | --- | --- |
+| 서버 개발자 채용 | 높음 (`서버`, `개발자`) | 그렇다 |
+| 서버 관리자 채용 | 있음 (`서버`) | 덜 그렇다 |
+| 프론트엔드 개발자 채용 | 있음 (`개발자`) | 덜 그렇다 |
+| 백엔드 엔지니어 모집 | 없음 | 그렇다 |
+| API 엔지니어 모집 | 없음 | 그럴 수 있다 |
+
+원하는 공고는 빠지고, 단어만 겹치는 공고가 들어옵니다. 동의어 사전에 `서버 개발자 = 백엔드 엔지니어`를 넣으면 이 경우는 해결되지만, 사람이 모든 표현을 미리 적어 둘 수는 없습니다.
+
+---
+
+## 2. Semantic Search: 단어 대신 의미를 비교한다
+
+### 2.1 임베딩
+
+의미 기반 검색(Semantic Search)은 문장을 **의미를 담은 숫자 배열**로 바꿔서 비교합니다. 이 숫자 배열을 벡터(Vector), 문장을 벡터로 바꾸는 일을 임베딩(Embedding), 그 일을 하는 모델을 임베딩 모델(Embedding Model)이라고 합니다.
+
+```text
+"서버 개발자 채용"     → [0.12, -0.48, 0.33, ..., 0.05]   (보통 수백~수천 개의 숫자)
+"백엔드 엔지니어 모집" → [0.10, -0.45, 0.31, ..., 0.07]
+"프론트엔드 개발자 채용" → [-0.22, 0.17, 0.40, ..., -0.31]
+```
+
+임베딩 모델은 많은 문장을 학습하면서 **뜻이 비슷한 문장은 비슷한 벡터**가 되도록 만들어집니다. 그래서 `서버 개발자`와 `백엔드 엔지니어`는 겹치는 단어가 없어도 벡터가 가깝습니다.
+
+### 2.2 코사인 유사도
+
+두 벡터가 얼마나 가까운지는 주로 코사인 유사도(Cosine Similarity)로 잽니다. 두 벡터가 이루는 **각도**를 보는 값입니다.
+
+```text
+cos(A, B) = (A · B) / (|A| × |B|)
+  1에 가까울수록 같은 방향(뜻이 비슷하다), 0이면 무관, -1이면 반대 방향
+```
+
+검색어를 벡터로 바꾸고, 미리 벡터로 바꿔 둔 공고들 중에서 코사인 유사도가 가장 높은 것을 찾습니다. 이렇게 벡터끼리 가까운 것을 찾는 방식을 벡터 검색(Vector Search)이라고 하며, Semantic Search를 구현하는 대표적인 방법입니다. 공고가 수백만 개일 때 모든 벡터와 하나씩 비교하면 느리기 때문에, 실제로는 HNSW 같은 근사 최근접 이웃(Approximate Nearest Neighbor) 탐색으로 "정확히 가장 가까운 것"이 아니라 "충분히 가까운 것"을 빠르게 찾습니다.
+
+### 2.3 키워드 검색과 비교
+
+`서버 개발자`로 검색했을 때 두 방식의 결과는 대략 이렇게 달라집니다(설명을 위한 예시이며 실제 순위를 보장하지 않습니다).
+
+| 순위 | Keyword Search (BM25) | Semantic Search (Cosine Similarity) |
+| --- | --- | --- |
+| 1 | 서버 개발자 채용 | 서버 개발자 채용 |
+| 2 | 서버 관리자 채용 | 백엔드 엔지니어 모집 |
+| 3 | 프론트엔드 개발자 채용 | API 엔지니어 모집 |
+
+| 비교 항목 | Keyword Search | Semantic Search |
+| --- | --- | --- |
+| 무엇을 비교하는가 | 어휘적 일치(같은 토큰이 있는가) | 의미적 유사성(뜻이 가까운가) |
+| 대표 구현 | 역색인 기반 검색 | 임베딩 기반 벡터 검색 |
+| 대표 알고리즘·척도 | BM25 | Cosine Similarity |
+| 뜻이 비슷한 다른 표현 | 동의어 사전 등 별도 처리가 필요하다 | 찾을 수 있다 |
+| 고유명사, 기술명, 식별자 | 강하다 | 상대적으로 약할 수 있다 |
+| 결과 설명 | 어떤 단어가 몇 번 일치했는지 보인다 | 왜 가까운지 설명하기 어렵다 |
+| 임베딩 모델 | 필요 없다 | 필요하다 |
+
+Semantic Search가 Keyword Search보다 무조건 좋은 것은 아닙니다. 채용 플랫폼에서는 `Kotlin`, `JDK 25`, `Spring Boot`, `PostgreSQL`처럼 **정확한 기술 이름**으로 검색하는 경우가 많습니다. 임베딩은 `Kotlin`과 `Java`를 "비슷한 JVM 언어"로 보고 가깝게 놓을 수 있지만, 사용자에게 둘은 전혀 다른 조건입니다. `JDK 25`와 `JDK 21`도 벡터로는 거의 같아 보일 수 있습니다.
+
+두 방식은 서로 정반대의 곳에서 강하고 약합니다. 그래서 하나를 고르는 대신 둘을 함께 씁니다.
+
+---
+
+## 3. Hybrid Search: 둘 다 돌리고 합친다
+
+하이브리드 검색(Hybrid Search)은 같은 검색어로 키워드 검색과 벡터 검색을 **각각** 실행하고, 두 결과 목록을 하나로 합칩니다.
+
+| 단계 | 하는 일 |
+| --- | --- |
+| 1 | 검색어로 키워드 검색(BM25)을 실행해 상위 N개를 얻는다 |
+| 2 | 같은 검색어를 임베딩해 벡터 검색을 실행하고 상위 N개를 얻는다 |
+| 3 | 두 목록을 하나의 순위로 합친다 (Fusion) |
+| 4 | (선택) 합친 상위 결과를 더 정교한 모델로 다시 정렬한다 (Reranking) |
+
+LLM에 관련 문서를 찾아 넣어 주는 RAG(Retrieval-Augmented Generation)에서도 하이브리드 검색이 널리 쓰입니다. 사용자의 질문에는 자연어 표현과 정확한 용어가 함께 섞여 있기 때문입니다.
+
+어려운 부분은 3단계, **어떻게 합치는가**입니다.
+
+---
+
+## 4. 점수를 그냥 더하면 안 되는 이유
+
+가장 먼저 떠오르는 방법은 두 점수를 더하는 것입니다. 그런데 두 점수는 성격이 전혀 다릅니다.
+
+| | BM25 점수 | 코사인 유사도 |
+| --- | --- | --- |
+| 범위 | 정해진 최댓값이 없다 (0 이상) | -1 ~ 1 |
+| 크기를 정하는 것 | 검색어의 단어 수, 단어의 IDF, 문서 길이 | 임베딩 모델 |
+| 같은 검색어라도 | 문서가 추가되면 IDF가 바뀌어 점수가 바뀐다 | 문서가 추가되어도 바뀌지 않는다 |
+
+BM25 점수는 확률도 아니고 정규화된 값도 아니라서 검색어마다 크기가 다릅니다. 예를 들어 두 공고의 점수가 다음과 같다고 하겠습니다.
+
+| 공고 | BM25 | 코사인 유사도 | 그냥 더하면 |
+| --- | --- | --- | --- |
+| X | 12.4 (키워드 1위) | 0.61 (벡터 하위) | 13.01 |
+| Y | 3.0 (키워드 하위) | 0.82 (벡터 1위) | 3.82 |
+
+코사인 유사도는 아무리 커도 1을 넘지 않으므로, 합계는 사실상 BM25 순위와 같아집니다. 벡터 검색을 함께 돌린 의미가 없어집니다.
+
+각 목록의 점수를 0~1로 바꾼 뒤(min-max 정규화) 가중치를 곱해 더하는 방법도 있습니다. 쓸 만한 방법이지만, 정규화가 **그 검색 결과 안의 최고점과 최저점**에 따라 달라지기 때문에 한 문서가 유난히 높은 점수를 받으면 나머지가 모두 0 근처로 눌립니다. 가중치를 얼마로 둘지도 데이터에 맞춰 직접 조정해야 합니다.
+
+---
+
+## 5. RRF: 점수를 버리고 순위만 쓴다
+
+### 5.1 계산 방법
+
+RRF(Reciprocal Rank Fusion)는 이 문제를 아주 단순하게 피합니다. **점수는 보지 않고 각 목록에서의 순위만** 씁니다.
+
+```text
+RRF 점수(문서) = Σ 1 / (k + 그 문서의 순위)
+  각 검색 결과 목록에서의 순위로 계산해 모두 더한다. k는 보통 60
+  목록에 없는 문서는 그 목록에서 0을 더한다
+```
+
+`Kotlin 백엔드`로 검색해 다음 결과를 얻었다고 하겠습니다.
+
+![Hybrid Search와 RRF](./hybrid_rrf.webp)
+
+| 문서 | Keyword 순위 | Vector 순위 | RRF 점수 | 최종 순위 |
+| --- | --- | --- | --- | --- |
+| A | 1 | 2 | 1/61 + 1/62 = 0.0325 | 1 |
+| C | 3 | 1 | 1/63 + 1/61 = 0.0323 | 2 |
+| B | 2 | 없음 | 1/62 = 0.0161 | 3 |
+| D | 없음 | 3 | 1/63 = 0.0159 | 4 |
+
+한쪽에서만 1등인 문서보다 **양쪽 모두에서 상위에 있는 문서**가 올라옵니다. 점수의 크기를 보지 않으므로 BM25와 코사인 유사도의 범위가 달라도 상관없고, 정규화나 가중치 조정도 필요 없습니다.
+
+### 5.2 k는 무엇을 정하는가
+
+`k`는 **순위 사이의 차이를 얼마나 크게 볼지**를 정합니다.
+
+| 순위 | 1 | 2 | 5 | 10 | 1위 ÷ 10위 |
+| --- | --- | --- | --- | --- | --- |
+| k = 1 | 0.5000 | 0.3333 | 0.1667 | 0.0909 | 5.5배 |
+| k = 60 | 0.0164 | 0.0161 | 0.0154 | 0.0143 | 1.15배 |
+
+`k`가 작으면 1위가 압도적으로 큰 몫을 받아, 한 목록의 1위가 최종 결과를 좌우합니다. `k = 60`이면 1위와 10위의 차이가 1.15배에 불과해서, **한 목록에서 몇 위인지보다 여러 목록에 함께 등장하는지**가 더 중요해집니다. 60은 RRF를 제안한 논문에서 실험으로 고른 값이고, Elasticsearch의 기본값이기도 합니다.
+
+### 5.3 RRF의 장단점
+
+| 장점 | 단점 |
+| --- | --- |
+| 점수의 범위와 분포를 몰라도 된다 | 점수 차이 정보를 버린다. 1위가 압도적이든 근소하든 같은 1위다 |
+| 조정할 값이 `k` 하나뿐이고, 기본값으로도 잘 동작한다 | 한쪽 검색을 더 믿고 싶을 때 그 의도를 반영하기 어렵다 |
+| 검색 방식이 셋 이상이어도 똑같이 더하면 된다 | 각 목록에서 상위 몇 개까지 가져올지(window)에 따라 결과가 달라진다 |
+
+그래서 처음에는 RRF로 시작하고, 평가 데이터가 쌓여 어느 쪽 검색을 얼마나 믿어야 하는지 알게 되면 가중치 기반 합산으로 조정하는 경우가 많습니다.
+
+---
+
+## 6. Elasticsearch에서 하이브리드 검색 구성하기
+
+Elasticsearch는 여러 검색 방식(retriever)의 결과를 RRF로 합치는 `rrf` retriever를 제공합니다. 공고 제목을 키워드 검색하는 `standard` retriever와, 제목 임베딩을 벡터 검색하는 `knn` retriever를 함께 쓰면 다음과 같습니다. `title_vector` 필드와 임베딩 모델은 미리 준비되어 있다고 가정합니다.
+
+```json
+GET job-postings/_search
+{
+  "retriever": {
+    "rrf": {
+      "retrievers": [
+        {
+          "standard": {
+            "query": {
+              "multi_match": {
+                "query": "서버 개발자",
+                "fields": ["title^3", "skills^2", "description"]
+              }
+            }
+          }
+        },
+        {
+          "knn": {
+            "field": "title_vector",
+            "query_vector_builder": {
+              "text_embedding": {
+                "model_id": "my-embedding-model",
+                "model_text": "서버 개발자"
+              }
+            },
+            "k": 50,
+            "num_candidates": 100
+          }
+        }
+      ],
+      "rank_constant": 60,
+      "rank_window_size": 50
+    }
+  }
+}
+```
+
+| 부분 | 의미 |
+| --- | --- |
+| `standard` | 키워드 검색. 키워드 검색 글에서 본 `multi_match`와 BM25가 그대로 쓰인다 |
+| `knn` | 벡터 검색. 검색어를 임베딩해 `title_vector`와 가까운 문서 `k`개를 찾는다. `num_candidates`는 근사 탐색 중에 살펴볼 후보 수다 |
+| `rank_constant` | RRF 식의 `k` |
+| `rank_window_size` | 각 retriever에서 상위 몇 개까지를 RRF 계산에 넣을지 |
+
+OpenSearch는 `hybrid` 쿼리와 검색 파이프라인으로 같은 일을 합니다. 점수를 정규화해 가중치로 합치는 방식(normalization processor)과 RRF 방식을 모두 제공합니다.
+
+---
+
+## 7. 마무리
+
+- 키워드 검색은 정확한 기술 이름과 식별자에 강하고, 바꿔 말한 표현에 약하다
+- Semantic Search는 임베딩으로 문장을 벡터로 바꾸고 코사인 유사도로 의미가 가까운 문서를 찾는다. 바꿔 말한 표현에 강하고, 정확한 일치에 약하다
+- 하이브리드 검색은 두 검색을 함께 돌리고 결과를 합친다
+- BM25 점수는 범위가 정해지지 않았고 코사인 유사도는 -1~1이라, 그냥 더하면 BM25가 결과를 좌우한다
+- RRF는 점수를 버리고 순위만으로 `Σ 1 / (k + 순위)`를 더한다. 여러 목록에서 함께 상위에 있는 문서가 올라온다
+- `k = 60`이면 한 목록에서의 순위보다 여러 목록에 함께 등장하는지가 중요해진다
+
+### 이어서 공부할 것
+
+| 순서 | 주제 | 내용 |
+| --- | --- | --- |
+| 1~5 | Keyword Search, Analyzer, Inverted Index, TF-IDF, BM25 | [키워드 검색 글](/blog/groups/cs/search/keyword_search)에서 다뤘다 |
+| 6 | Embedding & Vector | 텍스트의 의미를 숫자로 나타내는 방식 |
+| 7 | Cosine Similarity | 벡터 사이의 유사도 계산 |
+| 8 | Semantic Search & Vector Search | 의미 기반 검색과 근사 최근접 이웃 탐색(HNSW 등) |
+| 9 | Hybrid Search & RRF | 서로 다른 검색 방식의 결과 통합 (이 글) |
+| 10 | Reranking & Search Evaluation | 검색 순위 재평가와 검색 품질 측정 |
+
+이 글은 6~8을 하이브리드 검색에 필요한 만큼만 다뤘습니다. 임베딩과 벡터 검색의 내부 동작은 따로 정리할 만한 주제입니다.
+
+---
+
+#### 📕 Reference
+
+- Gordon V. Cormack, Charles L. A. Clarke, Stefan Büttcher, Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods, SIGIR 2009
+- Christopher D. Manning, Prabhakar Raghavan, Hinrich Schütze, 『Introduction to Information Retrieval』, Cambridge University Press, 2008, Chapter 6 "Scoring, term weighting and the vector space model" (The vector space model for scoring)
+- Yu. A. Malkov, D. A. Yashunin, Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs, IEEE TPAMI, 2018
+- Elasticsearch Reference, [Reciprocal rank fusion](https://www.elastic.co/guide/en/elasticsearch/reference/current/rrf.html), [Retrievers](https://www.elastic.co/guide/en/elasticsearch/reference/current/retrievers-overview.html), [k-nearest neighbor (kNN) search](https://www.elastic.co/guide/en/elasticsearch/reference/current/knn-search.html)
+- OpenSearch Documentation, [Hybrid search](https://opensearch.org/docs/latest/vector-search/ai-search/hybrid-search/), [Normalization processor](https://opensearch.org/docs/latest/search-plugins/search-pipelines/normalization-processor/)
