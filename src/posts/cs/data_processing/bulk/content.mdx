@@ -1,0 +1,358 @@
+---
+title: "벌크(Bulk): 여러 건을 묶어 한 번에 처리하기"
+desc: "벌크는 여러 건의 데이터를 하나씩 따로 보내지 않고 한 묶음으로 모아 한 번에 처리하는 방식입니다. 요청마다 반복되는 고정 비용이 무엇인지, 데이터베이스와 검색 엔진에서 벌크를 어떻게 쓰는지, 묶음 크기는 어떻게 정하는지, 배치(Batch)와 무엇이 다른지, 그리고 데이터를 통째로 받아 두는 벌크 데이터가 시스템 구조를 어떻게 바꾸는지 정리합니다."
+date: 2026-12-04 01:10
+thumbnail: ./thumbnail.webp
+isHot: false
+isVisible: true
+tags: Bulk, Batch, Bulk Insert, Data Processing, Performance
+---
+
+### 🌱 포스팅 작성 이유
+
+개발을 하다 보면 Bulk Insert, Bulk API, 벌크 데이터처럼 "벌크"라는 말을 자주 듣게 됩니다. 대충 "많이 한꺼번에"라는 뜻으로 넘겨 왔는데, 정확히 무엇을 묶는 것이고 왜 빨라지는지, 그리고 같은 단어가 문맥에 따라 어떻게 다르게 쓰이는지 정리합니다.
+
+---
+
+## 1. 벌크란
+
+벌크(Bulk)는 사전적으로 "대량"이라는 뜻입니다. 개발에서는 **여러 건의 데이터를 하나씩 따로 처리하지 않고, 한 묶음으로 모아 한 번에 처리하는 방식**을 말합니다. 특정 기술이나 프레임워크의 이름이 아니라, 데이터를 다루는 방식에 붙는 말입니다.
+
+### 1.1 택배로 비유하면
+
+물건 100개를 보낸다고 하겠습니다.
+
+- **하나씩 보내기:** 상자 하나를 포장하고, 송장을 쓰고, 기사님이 한 번 왔다 가기를 100번 반복합니다
+- **묶어서 보내기:** 100개를 큰 상자 하나에 담아 한 번에 보냅니다
+
+물건의 양은 같은데 비용은 크게 다릅니다. 물건 자체보다 **한 번 보낼 때마다 드는 고정 비용**(포장, 송장, 왕복)이 반복되기 때문입니다. 벌크는 이 반복되는 고정 비용을 줄이는 방법입니다.
+
+![한 건씩 보내기와 벌크로 보내기](./individual_vs_bulk.webp)
+
+---
+
+## 2. 무엇이 줄어드는가
+
+### 2.1 요청마다 반복되는 고정 비용
+
+서버나 데이터베이스에 요청을 한 번 보낼 때마다, 데이터 양과 상관없이 드는 비용이 있습니다.
+
+| 고정 비용 | 설명 |
+| --- | --- |
+| 네트워크 왕복 | 요청을 보내고 응답을 받기까지 오가는 시간 |
+| 요청 처리 준비 | 연결 확인, 인증, SQL 해석처럼 요청마다 반복되는 준비 작업 |
+| 트랜잭션 커밋 | 변경 내용을 디스크에 확실히 기록하는 작업 |
+| 인덱스 반영 | 검색 엔진이나 DB가 색인을 갱신하는 작업 |
+
+데이터 한 건을 처리하는 시간보다 이 고정 비용이 더 큰 경우가 많습니다. 그래서 건수가 많아질수록 **몇 번 요청하느냐**가 전체 시간을 좌우합니다.
+
+### 2.2 숫자로 보기
+
+데이터 100,000건을 넣는데, 요청마다 고정 지연이 10ms 든다고 하겠습니다. 묶음 크기에 따라 요청 횟수와 고정 지연의 합은 다음과 같습니다.
+
+| 묶음 크기 | 요청 횟수 | 고정 지연의 합 |
+| --- | --- | --- |
+| 1건 (한 건씩) | 100,000번 | 1,000초 (약 16분 40초) |
+| 10건 | 10,000번 | 100초 |
+| 100건 | 1,000번 | 10초 |
+| 1,000건 | 100번 | 1초 |
+| 10,000건 | 10번 | 0.1초 |
+
+이 표는 고정 지연만 더한 값입니다. 실제로는 데이터를 전송하고 처리하는 시간도 있으니 이만큼 그대로 빨라지지는 않지만, 요청 횟수가 줄어드는 효과가 얼마나 큰지는 알 수 있습니다.
+
+### 2.3 직접 재 보기
+
+요청마다 5ms의 고정 비용이 드는 서버를 흉내 내서, 1,000건을 한 건씩 보낼 때와 100건씩 묶어 보낼 때를 비교해 보겠습니다.
+
+<CodeTabs>
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.IntStream;
+
+class BulkDemo {
+    static int requests = 0;
+
+    // 서버에 요청 한 번을 보낸다. 건수와 상관없이 요청마다 5ms의 고정 비용이 든다고 가정한다
+    static void send(List<Integer> items) throws InterruptedException {
+        requests++;
+        Thread.sleep(5);
+    }
+
+    // 목록을 chunkSize 건씩 잘라 묶음 목록으로 만든다
+    static <T> List<List<T>> chunk(List<T> items, int chunkSize) {
+        List<List<T>> chunks = new ArrayList<>();
+        for (int i = 0; i < items.size(); i += chunkSize) {
+            chunks.add(items.subList(i, Math.min(i + chunkSize, items.size())));
+        }
+        return chunks;
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        List<Integer> items = IntStream.rangeClosed(1, 1000).boxed().toList();
+
+        // 한 건씩 보내기
+        long start = System.nanoTime();
+        for (Integer item : items) send(List.of(item));
+        System.out.printf("한 건씩: 요청 %d번, %dms%n", requests, (System.nanoTime() - start) / 1_000_000);
+
+        // 100건씩 묶어서 보내기
+        requests = 0;
+        start = System.nanoTime();
+        for (List<Integer> batch : chunk(items, 100)) send(batch);
+        System.out.printf("100건씩: 요청 %d번, %dms%n", requests, (System.nanoTime() - start) / 1_000_000);
+    }
+}
+```
+
+```kotlin
+import kotlin.system.measureTimeMillis
+
+var requests = 0
+
+// 서버에 요청 한 번을 보낸다. 건수와 상관없이 요청마다 5ms의 고정 비용이 든다고 가정한다
+fun send(items: List<Int>) {
+    requests++
+    Thread.sleep(5)
+}
+
+fun main() {
+    val items = (1..1000).toList()
+
+    // 한 건씩 보내기
+    val single = measureTimeMillis { items.forEach { send(listOf(it)) } }
+    println("한 건씩: 요청 ${requests}번, ${single}ms")
+
+    // 100건씩 묶어서 보내기 (chunked가 목록을 100건씩 잘라 준다)
+    requests = 0
+    val bulk = measureTimeMillis { items.chunked(100).forEach { send(it) } }
+    println("100건씩: 요청 ${requests}번, ${bulk}ms")
+}
+```
+
+```python
+import time
+
+requests = 0
+
+
+# 서버에 요청 한 번을 보낸다. 건수와 상관없이 요청마다 5ms의 고정 비용이 든다고 가정한다
+def send(items):
+    global requests
+    requests += 1
+    time.sleep(0.005)
+
+
+# 목록을 chunk_size 건씩 잘라 묶음 목록으로 만든다
+def chunk(items, chunk_size):
+    return [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+
+
+items = list(range(1, 1001))
+
+# 한 건씩 보내기
+start = time.perf_counter()
+for item in items:
+    send([item])
+print(f"한 건씩: 요청 {requests}번, {(time.perf_counter() - start) * 1000:.0f}ms")
+
+# 100건씩 묶어서 보내기
+requests = 0
+start = time.perf_counter()
+for batch in chunk(items, 100):
+    send(batch)
+print(f"100건씩: 요청 {requests}번, {(time.perf_counter() - start) * 1000:.0f}ms")
+```
+
+```javascript
+let requests = 0;
+
+// 서버에 요청 한 번을 보낸다. 건수와 상관없이 요청마다 5ms의 고정 비용이 든다고 가정한다
+async function send(items) {
+  requests++;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+// 목록을 chunkSize 건씩 잘라 묶음 목록으로 만든다
+function chunk(items, chunkSize) {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
+const items = Array.from({ length: 1000 }, (_, i) => i + 1);
+
+// 한 건씩 보내기
+let start = performance.now();
+for (const item of items) await send([item]);
+console.log(`한 건씩: 요청 ${requests}번, ${Math.round(performance.now() - start)}ms`);
+
+// 100건씩 묶어서 보내기
+requests = 0;
+start = performance.now();
+for (const batch of chunk(items, 100)) await send(batch);
+console.log(`100건씩: 요청 ${requests}번, ${Math.round(performance.now() - start)}ms`);
+```
+
+</CodeTabs>
+
+Java, Python, JavaScript로 직접 실행한 결과는 다음과 같았습니다. 시간은 실행 환경에 따라 조금씩 다릅니다.
+
+| 언어 | 한 건씩 | 100건씩 |
+| --- | --- | --- |
+| Java | 요청 1,000번, 6,094ms | 요청 10번, 63ms |
+| Python | 요청 1,000번, 6,098ms | 요청 10번, 61ms |
+| JavaScript | 요청 1,000번, 5,664ms | 요청 10번, 56ms |
+
+보내는 데이터의 양은 같은데 시간이 약 100분의 1로 줄었습니다. 요청 횟수가 100분의 1로 줄었기 때문입니다.
+
+---
+
+## 3. 자주 만나는 벌크
+
+### 3.1 데이터베이스: Bulk Insert
+
+```sql
+-- 한 건씩: DB와 3번 통신
+INSERT INTO member (id, name) VALUES (1, 'Kim');
+INSERT INTO member (id, name) VALUES (2, 'Lee');
+INSERT INTO member (id, name) VALUES (3, 'Park');
+
+-- 벌크: 여러 행을 INSERT 한 번에
+INSERT INTO member (id, name)
+VALUES (1, 'Kim'), (2, 'Lee'), (3, 'Park');
+```
+
+애플리케이션 코드에서는 SQL을 직접 이어 붙이기보다 드라이버나 프레임워크의 기능을 씁니다.
+
+| 환경 | 방법 | 알아 둘 점 |
+| --- | --- | --- |
+| JDBC | `addBatch()`로 모았다가 `executeBatch()`로 한 번에 실행 | MySQL Connector/J는 `rewriteBatchedStatements=true`를 켜야 여러 행 INSERT 하나로 바꿔 보낸다 |
+| JPA / Hibernate | `hibernate.jdbc.batch_size` 설정 | ID를 `IDENTITY` 전략(DB의 자동 증가)으로 만들면 INSERT 묶음 처리가 동작하지 않는다 |
+| PostgreSQL | `COPY` 명령 | 아주 많은 데이터를 처음 넣을 때는 INSERT보다 훨씬 빠르다 |
+
+JDBC와 Hibernate는 이 기능을 "batch"라고 부릅니다. 하는 일은 여러 건을 묶어 한 번에 보내는 벌크입니다. 용어가 섞여 쓰이는 대표적인 예입니다.
+
+### 3.2 검색 엔진: Bulk API
+
+Elasticsearch, OpenSearch에는 여러 문서를 한 번에 색인하는 `_bulk` API가 따로 있습니다. 한 줄에 "무엇을 할지", 다음 줄에 "문서 내용"을 쓰는 형식(NDJSON)입니다.
+
+```json
+POST _bulk
+{ "index": { "_index": "member", "_id": "1" } }
+{ "name": "Kim" }
+{ "index": { "_index": "member", "_id": "2" } }
+{ "name": "Lee" }
+{ "delete": { "_index": "member", "_id": "3" } }
+```
+
+색인, 수정, 삭제를 한 요청에 섞어 보낼 수 있습니다. 응답에는 **문서마다** 성공 여부가 따로 들어 있어서, 일부만 실패할 수 있다는 점을 꼭 확인해야 합니다. 응답의 `errors` 값이 `true`라면 어떤 문서가 실패했는지 찾아 다시 처리해야 합니다.
+
+### 3.3 웹 API: 여러 건을 한 번에
+
+`GET /users/1`, `GET /users/2`, `GET /users/3`을 따로 부르는 대신 `GET /users?ids=1,2,3`처럼 한 번에 받는 것도 같은 생각입니다. 화면 하나를 그리는 데 API를 수십 번 부르고 있다면, 묶어서 받을 수 있는 API가 있는지 먼저 확인해 볼 만합니다.
+
+---
+
+## 4. 무조건 크게 묶으면 좋은가
+
+아닙니다. 묶음이 너무 크면 다른 문제가 생깁니다.
+
+| 문제 | 설명 |
+| --- | --- |
+| 메모리 부족 | 묶음 전체를 메모리에 올려야 한다 |
+| 타임아웃 | 요청 하나가 너무 오래 걸려 중간에 끊긴다 |
+| 큰 롤백 | 한 트랜잭션으로 묶었다면, 한 건만 실패해도 전체를 되돌려야 할 수 있다 |
+| 잠금 | DB가 오랫동안 많은 행을 잠가 다른 작업을 막는다 |
+
+그래서 실무에서는 데이터를 **적당한 크기로 나눠** 묶습니다. 이 묶음의 크기를 청크 크기(Chunk Size)라고 합니다.
+
+| 묶음이 너무 작으면 | 묶음이 너무 크면 |
+| --- | --- |
+| 요청 횟수가 많아 고정 비용이 커진다 | 메모리, 타임아웃, 롤백 부담이 커진다 |
+
+정답 크기는 없습니다. 데이터 한 건의 크기, 서버 사양, 네트워크에 따라 달라서, 몇 가지 크기로 직접 재 보고 정합니다. Elasticsearch 문서도 한 번에 보낼 정답 건수는 없으니 직접 실험해 정하라고 안내합니다. 건수뿐 아니라 **바이트 크기**도 함께 봐야 합니다. 1,000건이라도 한 건에 큰 본문이나 이미지가 들어 있으면 묶음 하나가 수백 MB가 될 수 있습니다.
+
+벌크로 처리할 때 함께 챙기는 것들은 다음과 같습니다.
+
+| 챙길 것 | 이유 |
+| --- | --- |
+| 재시도 | 일시적인 실패는 다시 보내면 성공한다 |
+| 멱등성 | 다시 보냈을 때 같은 데이터가 두 번 들어가지 않게 한다 (같은 ID면 덮어쓰기 등) |
+| 체크포인트 | 어디까지 처리했는지 기록해, 중간에 멈추면 거기서부터 다시 시작한다 |
+| 부분 실패 처리 | 묶음 중 일부만 실패했을 때 실패한 건만 골라 다시 처리한다 |
+| 호출 제한 | 외부 API라면 정해진 호출 한도를 넘지 않게 속도를 조절한다 |
+
+---
+
+## 5. Bulk와 Batch
+
+두 말은 자주 섞여 쓰이지만 보는 관점이 다릅니다.
+
+| | Bulk | Batch |
+| --- | --- | --- |
+| 관점 | 데이터를 **어떻게 묶어 보내는가** | 작업을 **언제, 어떤 단위로 실행하는가** |
+| 관심사 | 요청 횟수, 처리량 | 실행 시점, 작업 관리, 실패와 재실행 |
+| 예 | 1,000건을 INSERT 한 번으로 | 매일 새벽 2시에 정산 작업 실행 (Spring Batch 등) |
+
+둘은 서로를 대신하는 개념이 아니라 함께 쓰이는 경우가 많습니다.
+
+![Batch 작업 안의 Bulk Insert](./batch_and_bulk.webp)
+
+매일 새벽에 실행되는 배치 작업이 100,000건을 적재하면서, 그 안에서는 1,000건씩 묶어 벌크 INSERT를 100번 하는 식입니다.
+
+---
+
+## 6. 벌크 데이터: 데이터를 통째로 받아 두기
+
+"벌크"는 처리 방식 말고 **데이터를 제공받는 방식**을 가리킬 때도 쓰입니다.
+
+| 의미 | 뜻 | 예 |
+| --- | --- | --- |
+| 처리 방식 (Bulk Operation) | 여러 건을 묶어 한 번에 넣고, 고치고, 지운다 | Bulk Insert, `_bulk` API |
+| 데이터 제공 방식 (Bulk Data) | 필요할 때 한 건씩 조회하는 대신, 전체 데이터를 큰 파일로 한꺼번에 받아 간다 | 위키백과 전체 덤프 파일, 공공데이터포털의 파일 데이터 |
+
+공공데이터포털을 예로 들면, 같은 데이터를 **오픈 API**(필요할 때 조건을 넣어 한 건씩 조회)와 **파일 데이터**(전체를 파일로 내려받기) 두 가지로 제공하는 경우가 많습니다. 뒤쪽이 벌크 데이터입니다.
+
+![필요할 때 가져오기와 벌크 데이터](./on_demand_vs_bulk_data.webp)
+
+벌크 데이터는 처리 방식으로서의 벌크보다 **시스템 구조에 주는 영향이 큽니다.**
+
+| | 필요할 때 한 건씩 (On-demand) | 전체를 받아 두기 (Bulk Data) |
+| --- | --- | --- |
+| 데이터를 가져오는 시점 | 사용자가 요청할 때 | 요청이 오기 전에 미리 |
+| 내 시스템의 저장소 | 거의 필요 없다 | 필요하다 |
+| 외부 의존 | 높다. 외부가 느리거나 멈추면 나도 영향을 받는다 | 낮다. 이미 받아 둔 데이터로 처리한다 |
+| 호출 제한 | 요청마다 신경 써야 한다 | 받아 오는 시점에만 신경 쓰면 된다 |
+| 데이터 최신성 | 조회하는 순간의 최신 데이터 | 마지막으로 갱신한 시점의 데이터 |
+| 대량 분석, 자체 검색 | 어렵다 | 유리하다 |
+| 만들어야 하는 것 | 적다 | 수집, 저장, 색인, 주기적 갱신 흐름 |
+
+그래서 "벌크 데이터를 쓰게 되면 흐름을 다시 설계해야 한다"는 말이 나옵니다. 데이터를 가져오는 코드 몇 줄이 바뀌는 것이 아니라, 데이터를 **언제 가져오고, 어디에 두고, 어떻게 최신으로 유지할지**의 책임이 내 시스템으로 옮겨 오기 때문입니다.
+
+두 방식의 중간도 있습니다. 처음 요청된 데이터는 외부에서 가져오되, 가져온 데이터는 저장해 두고 다음부터는 저장된 것을 쓰는 방식입니다. 자주 쓰이는 데이터부터 자연스럽게 내 저장소에 쌓입니다.
+
+---
+
+## 7. 마무리
+
+- 벌크는 여러 건을 하나씩 따로 보내지 않고 한 묶음으로 모아 한 번에 처리하는 방식이다
+- 줄어드는 것은 데이터의 양이 아니라 요청마다 반복되는 고정 비용(네트워크 왕복, 준비 작업, 커밋)이다
+- DB의 Bulk Insert, 검색 엔진의 `_bulk` API, 여러 건을 한 번에 받는 웹 API가 모두 같은 생각이다
+- 무조건 크게 묶으면 메모리, 타임아웃, 롤백 문제가 생긴다. 청크 크기는 직접 재 보고 정하고, 바이트 크기도 함께 본다
+- 재시도, 멱등성, 체크포인트, 부분 실패 처리를 함께 챙긴다
+- Bulk는 "어떻게 묶어 보내는가", Batch는 "언제 어떤 단위로 실행하는가"다. 배치 작업 안에서 벌크로 처리하는 경우가 많다
+- 벌크 데이터는 전체 데이터를 미리 받아 두는 제공 방식으로, 저장, 색인, 갱신 흐름까지 바꾼다
+
+---
+
+#### 📕 Reference
+
+- Elasticsearch Reference, [Bulk API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-bulk.html)
+- Java SE API, [java.sql.Statement (addBatch, executeBatch)](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Statement.html)
+- MySQL Connector/J Developer Guide, [Performance Extensions (rewriteBatchedStatements)](https://dev.mysql.com/doc/connector-j/en/connector-j-connp-props-performance-extensions.html)
+- Hibernate ORM User Guide, [Batching](https://docs.jboss.org/hibernate/orm/6.4/userguide/html_single/Hibernate_User_Guide.html#batch)
+- PostgreSQL Documentation, [Populating a Database](https://www.postgresql.org/docs/current/populate.html), [COPY](https://www.postgresql.org/docs/current/sql-copy.html)
