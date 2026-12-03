@@ -11,7 +11,7 @@ export const CATEGORY_GROUP_NAMES: Record<string, string> = {
   deploy: 'Deploy',
   cs: 'CS',
   architecture: 'Architecture',
-  engineering_thinking: 'Engineering Thinking',
+  engineering_thinking: 'Engineering Mindset',
   domain_knowledge: 'Domain Knowledge',
   design_pattern: 'Design Pattern',
   programming_language: 'Programming Language',
