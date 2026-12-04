@@ -1,0 +1,222 @@
+---
+title: "GitHub CLI: 설치부터 계정 전환까지"
+desc: "GitHub CLI(gh)를 설치하고, gh auth login으로 로그인한 뒤, 개인 계정과 회사 계정처럼 여러 계정을 등록해 두고 gh auth switch로 바꿔 가며 쓰는 방법을 정리합니다. 전환할 때 함께 바뀌는 것과 바뀌지 않는 것도 짚습니다."
+date: 2026-12-04 10:51
+thumbnail: ./thumbnail.webp
+isHot: false
+isVisible: true
+tags: GitHub CLI, gh, GitHub, Git, Authentication
+---
+
+### 🌱 포스팅 작성 이유
+
+개인 계정과 회사 계정을 한 컴퓨터에서 함께 쓰다 보면, 터미널에서 PR을 올리거나 저장소를 만들 때 엉뚱한 계정으로 요청이 나가는 일이 생깁니다. GitHub CLI(`gh`)는 여러 계정을 등록해 두고 명령 한 줄로 바꿀 수 있습니다. 설치부터 로그인, 계정 전환까지 순서대로 정리합니다.
+
+---
+
+## 1. GitHub CLI란
+
+GitHub CLI는 GitHub이 공식으로 만든 명령줄 도구로, 명령어 이름은 `gh`입니다. `git`이 커밋·브랜치·푸시처럼 **저장소 자체**를 다룬다면, `gh`는 PR, 이슈, 릴리스, Actions처럼 **GitHub 웹사이트에서 하던 일**을 터미널에서 하게 해 줍니다.
+
+```bash
+gh pr create        # 현재 브랜치로 PR 만들기
+gh pr list          # 열린 PR 목록 보기
+gh issue view 42    # 42번 이슈 보기
+gh repo clone owner/repo
+```
+
+이 명령들은 모두 "지금 로그인한 계정"의 권한으로 실행됩니다. 그래서 어떤 계정이 활성화되어 있는지가 중요합니다.
+
+---
+
+## 2. 설치
+
+### 2.1 macOS
+
+Homebrew로 설치합니다.
+
+```bash
+brew install gh
+```
+
+### 2.2 Windows
+
+winget으로 설치합니다.
+
+```bash
+winget install --id GitHub.cli
+```
+
+### 2.3 Linux
+
+배포판마다 패키지 저장소를 등록하는 방법이 다르므로, 공식 문서의 Linux 설치 안내를 따릅니다. Debian·Ubuntu는 apt 저장소를, Fedora·RHEL 계열은 dnf 저장소를 등록한 뒤 `gh` 패키지를 설치합니다.
+
+### 2.4 설치 확인
+
+```bash
+gh --version
+```
+
+버전이 출력되면 설치가 끝난 것입니다. 이 글에서 다루는 `gh auth switch`는 2.40.0부터 들어간 기능이므로, 그보다 낮은 버전이라면 먼저 업데이트합니다.
+
+```bash
+brew upgrade gh
+```
+
+---
+
+## 3. 로그인
+
+### 3.1 gh auth login
+
+```bash
+gh auth login
+```
+
+실행하면 몇 가지를 차례로 묻습니다.
+
+| 질문 | 보통 고르는 값 |
+| --- | --- |
+| 어디에 로그인할지 | `GitHub.com` (사내 GitHub Enterprise를 쓰면 `Other`) |
+| Git 작업에 쓸 프로토콜 | `HTTPS` 또는 `SSH` |
+| Git 인증에 GitHub 자격 증명을 쓸지 | `Y` |
+| 인증 방법 | `Login with a web browser` |
+
+브라우저로 로그인을 고르면 터미널에 일회용 코드가 출력되고 브라우저가 열립니다. 브라우저에서 코드를 입력하고 권한을 승인하면 로그인이 끝납니다.
+
+> Git 인증 질문에 `Y`를 고르면 `gh`가 Git의 자격 증명 도우미(credential helper)로 등록됩니다. 이후 HTTPS로 `git push`를 할 때 비밀번호나 토큰을 따로 입력하지 않아도 됩니다.
+
+### 3.2 로그인 상태 확인
+
+```bash
+gh auth status
+```
+
+현재 활성화된 계정과 저장된 계정 목록을 보여 줍니다.
+
+```text
+github.com
+  ✓ Logged in to github.com account personal-id (keyring)
+  - Active account: true
+  - Git operations protocol: https
+  - Token: gho_************************************
+  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'
+```
+
+`Active account: true`인 계정이 지금 `gh` 명령을 실행하는 계정입니다.
+
+---
+
+## 4. 계정 추가
+
+전환하려는 계정이 아직 없다면 먼저 로그인해 둡니다. 이미 로그인된 상태에서 `gh auth login`을 다시 실행하면 기존 계정이 지워지지 않고 **새 계정이 목록에 추가**됩니다. 새로 로그인한 계정이 활성 계정이 됩니다.
+
+```bash
+gh auth login
+```
+
+> 브라우저에 이미 다른 계정으로 로그인되어 있으면 그 계정으로 승인되기 쉽습니다. 추가하려는 계정으로 브라우저 로그인을 바꾸거나, 시크릿 창에 코드를 입력합니다.
+
+다시 상태를 확인하면 계정이 두 개 보입니다.
+
+```bash
+gh auth status
+```
+
+```text
+github.com
+  ✓ Logged in to github.com account work-id (keyring)
+  - Active account: true
+  ...
+
+  ✓ Logged in to github.com account personal-id (keyring)
+  - Active account: false
+  ...
+```
+
+---
+
+## 5. 계정 전환
+
+### 5.1 gh auth switch
+
+```bash
+gh auth switch
+```
+
+목록이 뜨면 방향키로 원하는 계정을 고르고 Enter를 누르면 됩니다. 등록된 계정이 두 개뿐이면 목록 없이 바로 다른 계정으로 바뀝니다.
+
+### 5.2 계정을 지정해서 전환
+
+어떤 계정으로 바꿀지 알고 있다면 `--user`로 바로 지정합니다.
+
+```bash
+gh auth switch --user personal-id
+```
+
+GitHub.com과 사내 GitHub Enterprise를 함께 쓴다면 `--hostname`으로 호스트도 지정할 수 있습니다.
+
+```bash
+gh auth switch --hostname github.com --user work-id
+```
+
+### 5.3 전환 확인
+
+```bash
+gh auth status
+```
+
+`Active account: true`가 원하는 계정에 붙어 있는지 확인합니다.
+
+---
+
+## 6. 전환할 때 주의할 점
+
+### 6.1 바뀌는 것
+
+- `gh pr create`, `gh repo create` 같은 `gh` 명령을 실행하는 계정
+- `gh`를 자격 증명 도우미로 쓰고 있다면, HTTPS로 하는 `git push`·`git pull`의 인증 계정
+
+### 6.2 바뀌지 않는 것
+
+- **커밋 작성자.** 커밋에 기록되는 이름과 이메일은 `git config`의 `user.name`, `user.email`에서 옵니다. 계정을 바꿔도 그대로이므로, 회사 저장소에 개인 이메일로 커밋하지 않으려면 저장소별로 따로 설정합니다.
+
+```bash
+git config user.name "work-name"
+git config user.email "work@company.com"
+```
+
+- **SSH 키.** 프로토콜을 SSH로 쓰고 있다면 `git push`는 `~/.ssh` 설정의 키로 인증합니다. `gh auth switch`는 SSH 키 선택에는 영향을 주지 않습니다.
+
+---
+
+## 7. 계정 삭제
+
+더 이상 쓰지 않는 계정은 로그아웃해서 목록에서 지웁니다.
+
+```bash
+gh auth logout --user personal-id
+```
+
+---
+
+## 8. 명령어 정리
+
+| 하고 싶은 일 | 명령어 |
+| --- | --- |
+| 설치 (macOS) | `brew install gh` |
+| 버전 확인 | `gh --version` |
+| 로그인 / 계정 추가 | `gh auth login` |
+| 로그인 상태 확인 | `gh auth status` |
+| 계정 전환 (목록에서 선택) | `gh auth switch` |
+| 계정 전환 (직접 지정) | `gh auth switch --user <계정>` |
+| 계정 삭제 | `gh auth logout --user <계정>` |
+
+---
+
+#### 📕 Reference
+
+- GitHub CLI 공식 매뉴얼, [gh auth login](https://cli.github.com/manual/gh_auth_login)
+- GitHub CLI 공식 매뉴얼, [gh auth switch](https://cli.github.com/manual/gh_auth_switch)
+- GitHub CLI 공식 매뉴얼, [gh auth status](https://cli.github.com/manual/gh_auth_status)
+- GitHub CLI 저장소, [Installation](https://github.com/cli/cli#installation)

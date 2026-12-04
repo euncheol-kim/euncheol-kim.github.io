@@ -16,6 +16,7 @@ export const CATEGORY_GROUP_NAMES: Record<string, string> = {
   design_pattern: 'Design Pattern',
   programming_language: 'Programming Language',
   skill_sheet: 'Skill Sheet',
+  tool: 'Tool',
   etc: 'Etc',
 };
 
@@ -32,6 +33,7 @@ export const PINNED_CATEGORY_GROUPS = CATEGORY_GROUP_ROWS.flat();
 export const CATEGORY_PUBLIC_NAMES: Record<string, string> = {
   design_pattern: 'design pattern',
   fast_api: 'Fast API',
+  github: 'GitHub',
   hirecore: 'HireCore',
   programming_concept: 'Programming Language',
   skill_sheet: 'skill sheet',
