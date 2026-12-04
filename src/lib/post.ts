@@ -1,6 +1,5 @@
 import {
   CATEGORY_GROUP_NAMES,
-  CATEGORY_GROUP_ROWS,
   CATEGORY_PUBLIC_NAMES,
   PINNED_CATEGORY_GROUPS,
 } from '@/config/category';
@@ -142,22 +141,11 @@ const getSubDirNames = (dirPath: string) =>
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
 
-// 상위 카테고리 폴더 목록 : 고정 카테고리 → 설정된 순서 → 설정에 없는 폴더 순
-export const getCategoryGroupList = () => {
-  const groupOrder = [
-    ...PINNED_CATEGORY_GROUPS,
-    ...Object.keys(CATEGORY_GROUP_NAMES).filter((group) => !PINNED_CATEGORY_GROUPS.includes(group)),
-  ];
-  const orderOf = (group: string) =>
-    groupOrder.includes(group) ? groupOrder.indexOf(group) : groupOrder.length;
-  return getSubDirNames(POSTS_PATH).sort((a, b) => orderOf(a) - orderOf(b));
-};
-
-// 상위 카테고리가 노출될 줄 번호. 줄 구성에 없으면 마지막 줄에 붙는다.
-const getCategoryGroupRow = (groupPath: string) => {
-  const row = CATEGORY_GROUP_ROWS.findIndex((groups) => groups.includes(groupPath));
-  return row === -1 ? CATEGORY_GROUP_ROWS.length - 1 : row;
-};
+// 상위 카테고리 폴더 목록 : 표시 이름 A~Z 순
+export const getCategoryGroupList = () =>
+  getSubDirNames(POSTS_PATH).sort((a, b) =>
+    getCategoryGroupPublicName(a).localeCompare(getCategoryGroupPublicName(b), 'en', { sensitivity: 'base' })
+  );
 
 export const getCategoryGroupPublicName = (groupPath: string) =>
   CATEGORY_GROUP_NAMES[groupPath] ?? getCategoryPublicName(groupPath);
@@ -193,7 +181,6 @@ export const getCategoryGroupDetailList = async (): Promise<CategoryGroupDetail[
       return {
         id: groupPath,
         name: getCategoryGroupPublicName(groupPath),
-        row: getCategoryGroupRow(groupPath),
         count,
         children,
       };
