@@ -1,0 +1,101 @@
+---
+title: "VS Code: Easydict로 GitLens 커밋 메시지 바로 번역하기"
+desc: "GitLens로 영어 커밋 내역을 볼 때, 일반 VS Code 번역 확장이 동작하지 않는 이유와 macOS 팝업 번역 앱 Easydict로 드래그 한 번에 번역하는 방법을 정리합니다. 설치, 손쉬운 사용 권한, 추천 설정, 단축키까지 다룹니다."
+date: 2026-12-06 23:05
+thumbnail: ./thumbnail.webp
+isHot: false
+isVisible: true
+tags: VS Code, GitLens, Easydict, macOS, 번역
+---
+
+### 🌱 포스팅 작성 이유
+
+GitLens를 설치하고 커밋 내역을 살펴보는데, 커밋 메시지가 대부분 영어로 적혀 있었습니다. 문장마다 복사해서 번역기에 붙여 넣자니 흐름이 끊기고, 그렇다고 VS Code 번역 확장을 깔아 보니 GitLens 화면에서는 동작하지 않았습니다. macOS 팝업 번역 앱인 **Easydict**를 쓰면 커밋 메시지를 드래그만 해서 그 자리에서 번역할 수 있습니다. 설치부터 실제 사용까지 순서대로 정리합니다.
+
+---
+
+## 1. 번역 확장이 GitLens에서 동작하지 않는 이유
+
+`Comment Translate` 같은 VS Code 번역 확장은 **에디터 안의 텍스트**를 대상으로 동작합니다. 코드 주석에 마우스를 올리면 번역이 뜨는 식입니다.
+
+그런데 GitLens의 **Inspect** 창이나 **커밋 그래프**는 에디터가 아니라 **웹뷰(Webview)**로 그려집니다. 웹뷰는 VS Code 안에 띄운 작은 웹 페이지라서, 에디터를 대상으로 만든 확장이 그 안의 텍스트에 접근하지 못합니다.
+
+그래서 VS Code 바깥에서 동작하는 번역 도구가 필요합니다. Easydict는 macOS 전체에서 선택한 텍스트를 읽어 번역하므로, 웹뷰든 에디터든 터미널이든 화면에 보이는 영어라면 같은 방식으로 번역할 수 있습니다.
+
+---
+
+## 2. Easydict 설치
+
+터미널을 열고 [Homebrew](https://brew.sh)로 설치합니다.
+
+```bash
+brew install --cask easydict
+```
+
+---
+
+## 3. 손쉬운 사용 권한 허용
+
+Easydict가 다른 앱에서 드래그한 텍스트를 읽으려면 macOS의 **손쉬운 사용(Accessibility)** 권한이 필요합니다.
+
+1. `Cmd + Space`로 Spotlight를 열고 **Easydict**를 검색해 실행합니다. 화면 상단 메뉴 막대에 아이콘이 생깁니다.
+2. `시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용`으로 들어갑니다. 최신 macOS에서 이 항목을 찾기 어렵다면 터미널에서 설정 화면을 바로 엽니다.
+
+```bash
+open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+```
+
+3. 목록에서 **Easydict**의 스위치를 켭니다.
+
+> 목록에 Easydict가 없다면 왼쪽 아래 `+` 버튼을 누르고 `응용 프로그램` 폴더에서 Easydict를 골라 추가한 뒤 스위치를 켭니다.
+
+---
+
+## 4. 추천 설정
+
+메뉴 막대의 Easydict 아이콘을 누르고 `Settings...`(`Cmd + ,`)로 들어갑니다.
+
+### 4.1 General 탭
+
+| 항목 | 값 | 이유 |
+| --- | --- | --- |
+| `First Language` | Korean | 영어를 한국어로 번역 |
+| `Second Language` | English | 한국어를 선택하면 영어로 번역 |
+| 텍스트 선택 후 자동 조회 | 켬 | 드래그하면 바로 번역 아이콘이 뜸 |
+| `Launch at login` | 켬 | 재부팅해도 따로 실행할 필요가 없음 |
+
+> 설정 항목 이름은 Easydict 버전에 따라 조금씩 다를 수 있습니다.
+
+### 4.2 Service 탭
+
+**DeepL**, **Google** 번역 스위치가 켜져 있는지 확인합니다. 두 서비스 모두 별도 API 키 없이 쓸 수 있습니다. 여러 서비스를 켜 두면 결과 창에 서비스별 번역이 나란히 나와서 비교하며 읽을 수 있습니다.
+
+---
+
+## 5. GitLens에서 커밋 메시지 번역하기
+
+1. VS Code 왼쪽 사이드바의 **GitLens** 또는 **GitLens Inspect** 창에서 확인할 커밋을 **한 번 클릭**해 상세 내용을 띄웁니다.
+2. 번역할 영어 커밋 메시지를 마우스로 **드래그**합니다.
+3. 커서 옆에 뜨는 **작은 번역 아이콘**을 누르거나 **`Option + D`**를 누릅니다.
+
+복사·붙여넣기 없이 그 자리에서 한국어 번역 창이 열립니다.
+
+---
+
+## 6. 단축키 정리
+
+| 기능 | 단축키 | 쓰는 상황 |
+| --- | --- | --- |
+| 선택한 텍스트 번역 | `Option + D` | 커밋 메시지를 드래그한 뒤 |
+| 입력창 열어 번역 | `Option + A` | 단어나 문장을 직접 입력할 때 |
+| 화면 영역 캡처 번역 (OCR) | `Option + S` | 이미지 속 글자처럼 드래그가 안 될 때 |
+| 설정 열기 | `Cmd + ,` | 메뉴 막대 아이콘을 누른 뒤 |
+
+---
+
+#### 📕 Reference
+
+- Easydict 저장소, [tisfeng/Easydict](https://github.com/tisfeng/Easydict)
+- Homebrew Formulae, [easydict](https://formulae.brew.sh/cask/easydict)
+- Visual Studio Code 공식 문서, [Webview API](https://code.visualstudio.com/api/extension-guides/webview)
+- GitLens 공식 문서, [GitLens](https://help.gitkraken.com/gitlens/gitlens-home/)

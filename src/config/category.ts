@@ -34,4 +34,5 @@ export const CATEGORY_PUBLIC_NAMES: Record<string, string> = {
   hirecore: 'HireCore',
   programming_concept: 'Programming Language',
   skill_sheet: 'skill sheet',
+  vscode: 'VS Code',
 };
