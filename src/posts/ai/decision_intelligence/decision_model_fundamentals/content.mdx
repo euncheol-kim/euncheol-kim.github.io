@@ -1,0 +1,592 @@
+---
+title: "Decision Model(의사결정 모델)이란: 판단을 모델로 옮긴다는 것"
+desc: "Decision Model은 특정 알고리즘이 아니라 판단을 수행하는 역할에 붙는 이름입니다. 사람이 판단하는 과정에 빗대어 개념을 잡고, Input·Feature·Decision Logic·Decision Boundary·Output의 구성 요소, 규칙 기반·머신러닝 기반·수학적 모델의 차이, 로지스틱 회귀가 점수를 확률로 바꾸고 Threshold로 판단하는 과정, Confidence와 Calibration, 그리고 예측과 정책을 분리하는 실무 구조까지 정리합니다."
+date: 2026-12-09 00:00
+thumbnail: ./thumbnail.webp
+isHot: false
+isVisible: true
+tags: AI, Decision Model, Logistic Regression, Threshold, Decision Boundary, Calibration
+---
+
+### 🌱 포스팅 작성 이유
+
+[Decision Model(의사결정 모델): 점수에서 결정으로](/blog/groups/ai/decision_intelligence/decision_model)에서는 채용 공고 추천과 검색 시스템을 예로 들어, 점수를 어떻게 결정으로 바꾸는지를 다뤘습니다. 활용하는 방법은 정리했지만 정작 **Decision Model 그 자체**가 무엇인지는 흐릿하게 남았습니다. 어떤 원리로 판단하는지, 누가 어떻게 만드는지, 인공지능인지 아닌지 같은 질문입니다.
+
+이 글에서는 특정 프로젝트나 기술을 떠나 Decision Model이라는 개념 자체를 정리합니다.
+
+---
+
+## 1. Decision Model이란
+
+**Decision Model은 주어진 정보를 바탕으로 일정한 기준에 따라 판단을 내리도록 구성한 모델**입니다.
+
+사람이 어떤 결정을 내릴 때를 떠올려 보면 이해가 쉽습니다. 메일함을 정리할 때 우리는 제목과 보낸 사람을 훑어보고(**정보를 수집하고**), "모르는 사람이 링크만 잔뜩 보냈네"라고 생각하고(**판단 기준을 적용하고**), 스팸이니 지운다(**결론을 내린다**). 이 판단 과정을 시스템이 대신 수행할 수 있도록 옮겨 놓은 것이 Decision Model입니다.
+
+![사람의 판단과 Decision Model](./concept_overview.webp)
+
+| 사람의 판단 | Decision Model | 스팸 메일 예 |
+| --- | --- | --- |
+| 정보를 수집한다 | Input | 제목, 본문, 발신자 |
+| 판단 기준을 적용한다 | Decision Model (규칙, 학습된 패턴, 목적 함수) | 광고성 단어, 외부 링크, 모르는 발신자 |
+| 결론을 내린다 | Output | 스팸 |
+
+여기서 중요한 점은 **Decision Model이 특정 알고리즘이나 특정 인공지능 기술의 이름이 아니라는 것**입니다. "판단을 수행한다"는 역할에 붙는 포괄적인 이름이고, 그 안을 무엇으로 채우느냐에 따라 구현 방식이 달라집니다. `if` 문 몇 줄일 수도, 데이터로 학습한 머신러닝 모델일 수도, 비용을 최소로 만드는 수학식일 수도 있습니다.
+
+---
+
+## 2. Decision Model을 구성하는 요소
+
+Decision Model을 이해하려면 다음 다섯 가지 요소를 알아야 합니다.
+
+| 구성 요소 | 의미 |
+| --- | --- |
+| Input | 판단에 필요한 입력 데이터 |
+| Feature | 입력에서 뽑아 판단에 사용하는 특성 |
+| Decision Logic | 판단을 내리는 논리 또는 기준 |
+| Decision Boundary | 서로 다른 판단 결과를 가르는 경계 |
+| Output | 최종 판단 결과 |
+
+모든 Decision Model이 다섯 요소를 명시적으로 갖는 것은 아닙니다. 특히 Feature와 Decision Boundary는 머신러닝 기반 모델에서 주로 쓰는 개념입니다. 스팸 메일 분류 모델로 다섯 요소를 차례로 보겠습니다.
+
+![스팸 메일 분류로 본 구성 요소](./spam_components.webp)
+
+| 단계 | 스팸 메일 예 |
+| --- | --- |
+| Input | 제목 "무료 당첨 이벤트", 본문 "지금 링크를 클릭하세요", 발신자는 등록되지 않은 사용자 |
+| Feature | 광고성 단어 포함(1), 외부 링크 포함(1), 신뢰할 수 없는 발신자(1) |
+| Decision Logic | 특성에 가중치를 곱해 더하고 확률로 바꾼다 → 스팸 확률 95.26% |
+| Decision Boundary | 스팸 확률 70% 이상이면 스팸으로 본다 |
+| Output | 스팸 메일 |
+
+원본 데이터를 그대로 판단에 쓰지 않는다는 점이 눈여겨볼 부분입니다. 메일 본문은 긴 문자열이지만, 판단에 쓰는 것은 "광고성 단어가 있는가"처럼 숫자로 바꾼 특성입니다. 무엇을 특성으로 뽑느냐가 모델의 판단 품질을 크게 좌우합니다.
+
+여기서 자연스럽게 다음 질문들이 생깁니다.
+
+- 모델은 무엇을 근거로 95.26%라는 숫자를 만드는가?
+- 모델은 누가 만드는가? 판단 기준은 개발자가 직접 정하는가?
+- Decision Model은 인공지능인가?
+
+답은 Decision Model을 어떻게 구현하느냐에 따라 달라집니다.
+
+---
+
+## 3. Decision Model의 종류
+
+Decision Model은 크게 규칙 기반, 머신러닝 기반, 수학적 방식으로 구현하고, 이들을 결합하기도 합니다. 가장 큰 차이는 **판단 기준을 누가 만드느냐**입니다.
+
+| 구분 | 판단 기준 | 기준을 만드는 주체 |
+| --- | --- | --- |
+| Rule-based | 명시적인 규칙 | 사람 |
+| ML-based | 데이터에서 학습한 패턴 | 학습 알고리즘 |
+| Mathematical | 목적 함수, 비용, 제약 조건 | 사람과 최적화 알고리즘 |
+| Hybrid | 규칙과 학습 모델의 결합 | 사람과 알고리즘 |
+
+### 3.1 규칙 기반 (Rule-based Decision Model)
+
+가장 이해하기 쉬운 형태입니다. 사람이 판단 기준을 직접 정의합니다. 주문의 배송비를 정하는 모델을 예로 들겠습니다.
+
+| 주문 금액 | 프리미엄 회원 | 판단 결과 |
+| --- | --- | --- |
+| 무관 | O | 무료 배송 |
+| 50,000원 이상 | X | 무료 배송 |
+| 50,000원 미만 | X | 유료 배송 |
+
+<CodeTabs>
+
+```java
+public class ShippingDecisionModel {
+    enum ShippingDecision { FREE_SHIPPING, PAID_SHIPPING }
+
+    ShippingDecision decide(long orderAmount, boolean isPremiumMember) {
+        if (orderAmount < 0) throw new IllegalArgumentException("주문 금액은 0 이상이어야 합니다");
+
+        if (isPremiumMember) return ShippingDecision.FREE_SHIPPING;
+        if (orderAmount >= 50_000) return ShippingDecision.FREE_SHIPPING;
+        return ShippingDecision.PAID_SHIPPING;
+    }
+
+    public static void main(String[] args) {
+        var model = new ShippingDecisionModel();
+        System.out.println(model.decide(10_000, true));  // FREE_SHIPPING
+        System.out.println(model.decide(60_000, false)); // FREE_SHIPPING
+        System.out.println(model.decide(30_000, false)); // PAID_SHIPPING
+    }
+}
+```
+
+```kotlin
+enum class ShippingDecision {
+    FREE_SHIPPING,
+    PAID_SHIPPING
+}
+
+class ShippingDecisionModel {
+
+    fun decide(
+        orderAmount: Long,
+        isPremiumMember: Boolean
+    ): ShippingDecision {
+        require(orderAmount >= 0)
+
+        return when {
+            isPremiumMember ->
+                ShippingDecision.FREE_SHIPPING
+
+            orderAmount >= 50_000 ->
+                ShippingDecision.FREE_SHIPPING
+
+            else ->
+                ShippingDecision.PAID_SHIPPING
+        }
+    }
+}
+
+fun main() {
+    val model = ShippingDecisionModel()
+    println(model.decide(10_000, true))  // FREE_SHIPPING
+    println(model.decide(60_000, false)) // FREE_SHIPPING
+    println(model.decide(30_000, false)) // PAID_SHIPPING
+}
+```
+
+```python
+from enum import Enum
+
+
+class ShippingDecision(Enum):
+    FREE_SHIPPING = "무료 배송"
+    PAID_SHIPPING = "유료 배송"
+
+
+def decide(order_amount: int, is_premium_member: bool) -> ShippingDecision:
+    if order_amount < 0:
+        raise ValueError("주문 금액은 0 이상이어야 합니다")
+
+    if is_premium_member:
+        return ShippingDecision.FREE_SHIPPING
+    if order_amount >= 50_000:
+        return ShippingDecision.FREE_SHIPPING
+    return ShippingDecision.PAID_SHIPPING
+
+
+print(decide(10_000, True).name)   # FREE_SHIPPING
+print(decide(60_000, False).name)  # FREE_SHIPPING
+print(decide(30_000, False).name)  # PAID_SHIPPING
+```
+
+```javascript
+const ShippingDecision = Object.freeze({
+  FREE_SHIPPING: "FREE_SHIPPING",
+  PAID_SHIPPING: "PAID_SHIPPING",
+});
+
+function decide(orderAmount, isPremiumMember) {
+  if (orderAmount < 0) throw new RangeError("주문 금액은 0 이상이어야 합니다");
+
+  if (isPremiumMember) return ShippingDecision.FREE_SHIPPING;
+  if (orderAmount >= 50_000) return ShippingDecision.FREE_SHIPPING;
+  return ShippingDecision.PAID_SHIPPING;
+}
+
+console.log(decide(10_000, true));  // FREE_SHIPPING
+console.log(decide(60_000, false)); // FREE_SHIPPING
+console.log(decide(30_000, false)); // PAID_SHIPPING
+```
+
+</CodeTabs>
+
+이 코드는 넓은 의미에서 Decision Model을 구현한 것입니다. 데이터로 학습하지도 않고 인공지능을 쓰지도 않습니다. 개발자가 정의한 규칙에 따라 판단할 뿐입니다. 비즈니스 영역에는 이런 의사결정 규칙을 표와 다이어그램으로 체계적으로 표현하는 DMN(Decision Model and Notation)이라는 표준도 있습니다.
+
+| 장점 | 단점 |
+| --- | --- |
+| 왜 그렇게 판단했는지 바로 설명할 수 있다 | 사람이 모든 경우를 미리 알아야 한다 |
+| 결과가 항상 같다 | 규칙이 많아지면 서로 충돌하고 관리가 어려워진다 |
+| 정책이 바뀌면 규칙만 고치면 된다 | 스팸처럼 패턴이 계속 바뀌는 문제에는 따라가기 어렵다 |
+
+### 3.2 머신러닝 기반 (ML-based Decision Model)
+
+규칙 기반과 근본적으로 다른 점은 **사람이 판단 기준을 하나하나 쓰는 대신, 알고리즘이 데이터에서 판단에 필요한 패턴을 학습한다**는 것입니다.
+
+스팸 분류를 다시 보겠습니다. 개발자는 규칙 대신 다음과 같은 데이터를 줍니다.
+
+| 광고성 단어 | 외부 링크 | 신뢰 발신자 | 실제 정답 |
+| --- | --- | --- | --- |
+| O | O | X | 스팸 |
+| X | X | O | 정상 |
+| O | X | O | 정상 |
+| O | O | X | 스팸 |
+| X | O | X | 스팸 |
+| X | O | O | 정상 |
+
+이런 데이터가 수만 건 있으면, 머신러닝 알고리즘은 어떤 특성이 정답과 얼마나 관련 있는지를 학습합니다. "신뢰할 수 없는 발신자"가 스팸과 강하게 관련 있다면 그 특성에 큰 가중치가 붙습니다.
+
+![머신러닝 기반 Decision Model이 만들어지는 흐름](./ml_based_flow.webp)
+
+이 흐름에서 반드시 구분해야 하는 용어가 있습니다.
+
+| 용어 | 의미 | 스팸 예 |
+| --- | --- | --- |
+| Dataset | 학습에 쓰는 데이터의 집합 | 정답이 표시된 메일 50,000건 |
+| Algorithm | 데이터에서 모델을 학습하는 방법 | 로지스틱 회귀 |
+| Training | 모델을 학습시키는 과정 | 가중치를 조금씩 고쳐 가는 반복 |
+| Trained Model | 학습을 마친 모델 | 가중치 2.0, 1.5, 2.5와 편향 −3 |
+| Inference | 학습된 모델로 새 데이터를 판단하는 과정 | 새 메일의 스팸 확률 계산 |
+
+> **알고리즘과 모델은 같은 것이 아닙니다.** 알고리즘으로 모델을 학습하고, 학습된 모델로 판단을 수행합니다. 요리법(알고리즘)과 그 요리법으로 만든 음식(모델)의 관계와 같습니다.
+
+학습이 무엇을 바꾸는지, 학습된 모델이 서버에서 어떤 모습으로 쓰이는지는 [머신러닝 기초](/blog/groups/ai/machine_learning/machine_learning_basics)에서 자세히 다뤘습니다.
+
+### 3.3 수학적 의사결정 모델 (Mathematical Decision Model)
+
+수학적 의사결정 모델은 **여러 선택지 중에서 정해 둔 목적을 가장 잘 충족하는 것**을 찾습니다. 서버 장애가 났을 때 어떤 대응을 할지 정한다고 하겠습니다.
+
+| 선택지 | 예상 복구 시간 | 예상 비용 | 데이터 유실 위험 |
+| --- | --- | --- | --- |
+| 서버 재시작 | 5분 | 낮음 | 낮음 |
+| 백업 복원 | 30분 | 중간 | 중간 |
+| 신규 서버로 전환 | 10분 | 높음 | 낮음 |
+
+"무엇이 가장 좋은가"를 계산하려면 먼저 무엇을 얼마나 중요하게 볼지 정해야 합니다. 복구 시간이 가장 중요하다고 보고 가중치를 0.5, 비용 0.2, 위험 0.3으로 두겠습니다. 시간은 5분을 1점으로, 비용과 위험은 낮음 1점, 중간 2점, 높음 3점으로 바꿉니다.
+
+<Formula caption="작을수록 좋은 선택지">총비용 = 0.5 × <Frac top="복구 시간" bottom="5분" /> + 0.2 × 비용 + 0.3 × 위험</Formula>
+
+| 선택지 | 계산 | 총비용 |
+| --- | --- | --- |
+| 서버 재시작 | 0.5 × 1 + 0.2 × 1 + 0.3 × 1 | **1.0** |
+| 신규 서버로 전환 | 0.5 × 2 + 0.2 × 3 + 0.3 × 1 | 1.9 |
+| 백업 복원 | 0.5 × 6 + 0.2 × 2 + 0.3 × 2 | 4.0 |
+
+총비용이 가장 작은 서버 재시작을 고릅니다. 여기서 사람이 정한 것은 **목적(총비용을 최소로)과 가중치**이고, 어떤 선택지가 좋은지는 계산이 정합니다.
+
+현실에서는 결과가 불확실합니다. 재시작이 50% 확률로만 성공하고, 실패하면 신규 서버로 전환해 10분이 더 걸린다고 하겠습니다. 그러면 재시작의 기대 복구 시간은 5분 + 0.5 × 10분 = 10분이 되고, 총비용은 1.5로 올라갑니다. 여전히 1.9보다 작으니 재시작이 낫습니다. 계산해 보면 성공 확률이 10% 아래로 떨어질 때부터 곧바로 신규 서버로 전환하는 쪽이 낫습니다. 이처럼 불확실한 결과를 확률로 가중해 비교하는 방법이 의사결정 이론(Decision Theory)의 **기대효용(Expected Utility)** 이고, 선택지가 많고 제약 조건이 복잡해지면 수학적 최적화(Mathematical Optimization) 기법을 씁니다.
+
+### 3.4 하이브리드 (Hybrid)
+
+실무에서는 세 방식을 섞는 경우가 가장 많습니다. 머신러닝 모델이 확률을 계산하고, 반드시 지켜야 할 조건은 규칙으로 먼저 거르고, 비용을 고려해 경계값을 정하는 식입니다. 필수 조건을 점수보다 먼저 확인하는 구조는 [Decision Model 활용 글](/blog/groups/ai/decision_intelligence/decision_model)에서 채용 공고 추천 예시로 다뤘습니다.
+
+---
+
+## 4. 머신러닝 기반 모델은 어떻게 판단하는가
+
+머신러닝 기반 Decision Model 내부에서 실제로 어떤 일이 일어나는지 보겠습니다. 가장 단순한 분류 모델인 **로지스틱 회귀(Logistic Regression)** 를 예로 씁니다.
+
+### 4.1 Feature와 Weight
+
+Feature는 판단에 쓰는 특성이고, **Weight(가중치)** 는 그 특성이 판단에 영향을 미치는 정도를 나타내는 파라미터입니다. 다음 가중치를 학습했다고 하겠습니다.
+
+| Feature | 입력값 | 학습된 가중치 |
+| --- | --- | --- |
+| 광고성 단어 포함 | 1 | 2.0 |
+| 외부 링크 포함 | 1 | 1.5 |
+| 신뢰할 수 없는 발신자 | 1 | 2.5 |
+
+모델은 입력값과 가중치를 곱해 모두 더하고, 여기에 **편향(Bias)** 이라는 파라미터를 더합니다. 편향은 아무 특성도 없을 때의 기본 성향입니다. 편향이 −3이면 "특별한 근거가 없으면 정상 메일 쪽으로 본다"는 뜻입니다.
+
+<Formula caption="입력값 x에 가중치 w를 곱해 더하고 편향 b를 더한다">z = w<sub>1</sub>x<sub>1</sub> + w<sub>2</sub>x<sub>2</sub> + w<sub>3</sub>x<sub>3</sub> + b</Formula>
+
+<Formula caption="세 특성이 모두 있는 메일">z = (2.0 × 1) + (1.5 × 1) + (2.5 × 1) − 3 = 3</Formula>
+
+이렇게 나온 3은 아직 확률이 아닙니다. 음수가 될 수도, 100을 넘을 수도 있는 그냥 점수입니다.
+
+### 4.2 점수를 확률로 바꾸기
+
+로지스틱 회귀는 **시그모이드(Sigmoid)** 함수로 점수 z를 0과 1 사이의 값으로 바꿉니다.
+
+<Formula caption="Sigmoid 함수. e는 자연상수(약 2.718)">σ(z) = <Frac top="1" bottom={<>1 + e<sup>−z</sup></>} /></Formula>
+
+z가 0이면 정확히 50%, z가 클수록 100%에, 작을수록 0%에 가까워집니다. z = 3을 넣으면 약 0.9526, 즉 **스팸일 확률 95.26%** 가 됩니다.
+
+![Sigmoid 함수와 Threshold](./sigmoid_threshold.webp)
+
+모든 머신러닝 모델이 이렇게 동작하지는 않습니다. 결정 트리는 질문을 따라 내려가 잎에 도달하고, 신경망은 이 계산을 여러 층으로 쌓습니다. 다만 "특성에 가중치를 주어 점수를 만들고, 그 점수로 판단한다"는 뼈대는 많은 모델에 공통입니다.
+
+### 4.3 Threshold를 적용해 판단하기
+
+확률을 구했다면 이제 실제로 어떤 판단을 내릴지 정해야 합니다. 확률을 판단으로 바꾸는 경계값을 **임계값(Threshold)** 이라고 합니다. 임계값을 0.7로 두면 다음과 같이 판단합니다.
+
+| 스팸 확률 | 판단 결과 |
+| --- | --- |
+| 0.7 이상 | 스팸 메일 |
+| 0.7 미만 | 정상 메일 |
+
+같은 모델, 같은 메일이어도 임계값을 바꾸면 판단이 달라집니다. 앞의 그림에 표시한 다섯 종류의 메일로 확인해 보겠습니다.
+
+| 해당하는 Feature | z | 스팸 확률 | 임계값 50% | 임계값 70% | 임계값 90% |
+| --- | --- | --- | --- | --- | --- |
+| 셋 다 | 3.0 | 95.26% | 스팸 | 스팸 | 스팸 |
+| 광고성 단어 + 신뢰 불가 발신자 | 1.5 | 81.76% | 스팸 | 스팸 | 정상 |
+| 광고성 단어 + 외부 링크 | 0.5 | 62.25% | 스팸 | **정상** | 정상 |
+| 신뢰 불가 발신자만 | −0.5 | 37.75% | 정상 | 정상 | 정상 |
+| 없음 | −3.0 | 4.74% | 정상 | 정상 | 정상 |
+
+광고성 단어와 외부 링크가 있는 메일은 확률이 62.25%로 그대로인데, 임계값이 50%면 스팸이고 70%면 정상입니다.
+
+> **확률을 예측하는 것과 그 확률로 최종 결정을 내리는 것은 서로 다른 과정입니다.** 확률은 모델이 계산하고, 임계값은 사람이 정합니다.
+
+임계값은 어떤 실수를 더 피하고 싶은지에 따라 정합니다. 정상 메일을 스팸함에 넣는 실수가 더 치명적이라면 임계값을 높이고, 스팸이 받은편지함에 들어오는 것이 더 싫다면 낮춥니다.
+
+### 4.4 코드로 보기
+
+학습된 가중치를 그대로 두고 임계값만 바꿔 판단해 보면 다음과 같습니다.
+
+<CodeTabs>
+
+```java
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class SpamDecisionModel {
+    // 학습으로 얻은 값이라고 가정
+    static final Map<String, Double> WEIGHTS = Map.of("광고성 단어", 2.0, "외부 링크", 1.5, "신뢰 불가 발신자", 2.5);
+    static final double BIAS = -3.0;
+
+    static double predictSpamProbability(Map<String, Integer> features) {
+        double z = BIAS;
+        for (var feature : features.entrySet()) {
+            z += WEIGHTS.get(feature.getKey()) * feature.getValue();
+        }
+        return 1 / (1 + Math.exp(-z)); // Sigmoid
+    }
+
+    static String decide(double probability, double threshold) {
+        return probability >= threshold ? "스팸" : "정상";
+    }
+
+    public static void main(String[] args) {
+        Map<String, Integer> mail = new LinkedHashMap<>();
+        mail.put("광고성 단어", 1);
+        mail.put("외부 링크", 1);
+        mail.put("신뢰 불가 발신자", 0);
+
+        double probability = predictSpamProbability(mail);
+        for (double threshold : new double[] {0.5, 0.7, 0.9}) {
+            System.out.printf("확률 %.2f%%, 임계값 %.0f%% → %s%n", probability * 100, threshold * 100, decide(probability, threshold));
+        }
+    }
+}
+```
+
+```kotlin
+import kotlin.math.exp
+
+// 학습으로 얻은 값이라고 가정
+val WEIGHTS = mapOf("광고성 단어" to 2.0, "외부 링크" to 1.5, "신뢰 불가 발신자" to 2.5)
+const val BIAS = -3.0
+
+fun predictSpamProbability(features: Map<String, Int>): Double {
+    val z = features.entries.sumOf { (name, value) -> WEIGHTS.getValue(name) * value } + BIAS
+    return 1 / (1 + exp(-z)) // Sigmoid
+}
+
+fun decide(probability: Double, threshold: Double): String =
+    if (probability >= threshold) "스팸" else "정상"
+
+fun main() {
+    val mail = mapOf("광고성 단어" to 1, "외부 링크" to 1, "신뢰 불가 발신자" to 0)
+    val probability = predictSpamProbability(mail)
+    for (threshold in listOf(0.5, 0.7, 0.9)) {
+        println("확률 %.2f%%, 임계값 %.0f%% → %s".format(probability * 100, threshold * 100, decide(probability, threshold)))
+    }
+}
+```
+
+```python
+import math
+
+WEIGHTS = {"광고성 단어": 2.0, "외부 링크": 1.5, "신뢰 불가 발신자": 2.5}  # 학습으로 얻은 값이라고 가정
+BIAS = -3.0
+
+
+def predict_spam_probability(features):
+    z = sum(WEIGHTS[name] * value for name, value in features.items()) + BIAS
+    return 1 / (1 + math.exp(-z))  # Sigmoid
+
+
+def decide(probability, threshold):
+    return "스팸" if probability >= threshold else "정상"
+
+
+mail = {"광고성 단어": 1, "외부 링크": 1, "신뢰 불가 발신자": 0}
+probability = predict_spam_probability(mail)
+for threshold in (0.5, 0.7, 0.9):
+    print(f"확률 {probability:.2%}, 임계값 {threshold:.0%} → {decide(probability, threshold)}")
+```
+
+```javascript
+const WEIGHTS = { "광고성 단어": 2.0, "외부 링크": 1.5, "신뢰 불가 발신자": 2.5 }; // 학습으로 얻은 값이라고 가정
+const BIAS = -3.0;
+
+function predictSpamProbability(features) {
+  let z = BIAS;
+  for (const [name, value] of Object.entries(features)) z += WEIGHTS[name] * value;
+  return 1 / (1 + Math.exp(-z)); // Sigmoid
+}
+
+function decide(probability, threshold) {
+  return probability >= threshold ? "스팸" : "정상";
+}
+
+const mail = { "광고성 단어": 1, "외부 링크": 1, "신뢰 불가 발신자": 0 };
+const probability = predictSpamProbability(mail);
+for (const threshold of [0.5, 0.7, 0.9]) {
+  console.log(`확률 ${(probability * 100).toFixed(2)}%, 임계값 ${threshold * 100}% → ${decide(probability, threshold)}`);
+}
+```
+
+</CodeTabs>
+
+```text
+확률 62.25%, 임계값 50% → 스팸
+확률 62.25%, 임계값 70% → 정상
+확률 62.25%, 임계값 90% → 정상
+```
+
+`predictSpamProbability`는 확률만 계산하고, `decide`는 확률과 임계값만 봅니다. 가중치를 다시 학습하는 일과 임계값을 바꾸는 일이 서로의 코드를 건드리지 않습니다.
+
+---
+
+## 5. 가중치는 어떻게 정해지는가
+
+앞에서 가중치를 2.0, 1.5, 2.5로 "학습했다고 가정"했습니다. 이 숫자는 어떻게 정해질까요?
+
+머신러닝은 **모델의 예측과 실제 정답 사이의 오차를 줄이는 방향으로** 파라미터를 조정합니다.
+
+| 단계 | 하는 일 |
+| --- | --- |
+| ① 학습 데이터 입력 | 메일의 특성과 실제 정답(스팸인지)을 넣는다 |
+| ② 예측 | 현재 가중치로 스팸 확률을 계산한다 |
+| ③ 정답과 비교 | 손실 함수(Loss Function)로 얼마나 틀렸는지 숫자로 잰다 |
+| ④ 파라미터 조정 | 오차가 줄어드는 방향으로 가중치와 편향을 조금 바꾼다 |
+| ⑤ 학습 완료 | ②\~④를 충분히 반복해 오차가 더 줄지 않으면 멈춘다 |
+
+처음에는 모든 가중치가 0이라 어떤 메일이든 50%라고 답합니다. 스팸인데 50%라고 했다면 "스팸 쪽으로 더 밀어야 했다"는 신호를 받아, 그 메일에 있던 특성의 가중치를 조금 올립니다. 이를 수만 번 반복하면 스팸과 자주 함께 나타나는 특성일수록 가중치가 커집니다. 로지스틱 회귀는 이때 손실 함수로 로그 손실(Log Loss, Cross-Entropy)을 쓰고, 경사 하강법(Gradient Descent)으로 가중치를 조정합니다. 이 반복 과정이 실제로 숫자를 어떻게 바꾸는지는 [머신러닝 기초](/blog/groups/ai/machine_learning/machine_learning_basics)에서 코드로 확인할 수 있습니다.
+
+다만 학습 데이터에서 오차가 낮다고 해서 처음 보는 메일도 정확하게 판단한다는 보장은 없습니다. 학습 데이터를 외워 버리는 과대적합이 일어날 수 있기 때문입니다. 그래서 데이터를 학습용(Training), 검증용(Validation), 테스트용(Test)으로 나눠 학습에 쓰지 않은 데이터로 성능을 잽니다.
+
+---
+
+## 6. Decision Boundary란
+
+**Decision Boundary(결정 경계)** 는 모델이 서로 다른 판단 결과를 가르는 경계입니다. 두 Feature로 문서를 A 유형과 B 유형으로 분류하는 모델을 그려 보면 다음과 같습니다.
+
+![Decision Boundary](./decision_boundary.webp)
+
+| 위치 | 판단 |
+| --- | --- |
+| 경계 위쪽 | A 유형 |
+| 경계 아래쪽 | B 유형 |
+| 경계 근처 | 특성이 조금만 달라져도 판단이 뒤집힌다 |
+
+로지스틱 회귀에서 경계는 **확률이 임계값과 같아지는 지점들의 모음**입니다. 임계값이 50%라면 z = 0인 곳이 경계가 되고, 특성이 두 개면 그 경계는 직선입니다. 임계값을 70%로 올리면 z ≈ 0.85인 곳으로 경계가 평행하게 이동합니다. 그림의 빨간 점선처럼 A로 판단받기 위한 문턱이 높아지는 것입니다. Threshold를 바꾸는 일은 결국 Decision Boundary를 옮기는 일입니다.
+
+실제 모델의 경계는 직선이 아닐 수도 있습니다. 결정 트리는 계단 모양의 경계를, 신경망은 복잡한 곡선 경계를 만들고, 특성이 수백 개라면 경계는 눈으로 그릴 수 없는 고차원 공간의 면이 됩니다.
+
+---
+
+## 7. Decision Model과 Confidence의 관계
+
+모델이 어떤 유형으로 판단했다고 해서 그 판단이 늘 믿을 만한 것은 아닙니다. 모델이 문헌을 세 유형으로 분류한다고 하겠습니다.
+
+![같은 판단, 다른 확신](./confidence_compare.webp)
+
+두 문헌 모두 최종 판단은 유형 A입니다. 하지만 문헌 A는 96% 대 3%로 압도적이고, 문헌 B는 39% 대 35%로 거의 동률입니다. 문헌 B는 특성이 조금만 달랐어도 유형 B로 판단됐을 것입니다. 이렇게 판단을 얼마나 확신하는지를 **Confidence(확신도)** 라고 합니다.
+
+여기서 한 가지 더 조심할 점이 있습니다. 모델이 96%라고 말한다고 해서 실제로 96% 맞는다는 보장은 없습니다. 모델이 96%라고 답한 문헌 100건을 모아 봤더니 실제로는 80건만 유형 A였다면, 이 모델은 자기 판단을 과신하고 있는 것입니다. 모델이 낸 확률과 실제 정답 빈도가 일치하는지 평가하고, 필요하면 확률을 실제에 맞게 조정하는 작업을 **Calibration(캘리브레이션, 확률 보정)** 이라고 합니다.
+
+| 개념 | 묻는 것 |
+| --- | --- |
+| 판단 결과 | 무엇으로 판단했는가? |
+| Confidence | 그 판단을 얼마나 확신하는가? |
+| Calibration | 그 확신을 믿어도 되는가? |
+
+> 무엇으로 판단했는지뿐 아니라, 그 판단을 얼마나 신뢰할 수 있는지도 중요한 평가 대상입니다.
+
+---
+
+## 8. Decision Model과 다른 모델의 차이
+
+Decision Model을 공부하다 보면 여러 모델 이름을 만나게 됩니다. 이를 같은 수준의 기술로 이해하면 혼란이 생깁니다.
+
+| 이름 | 의미 | 무엇에 대한 이름인가 |
+| --- | --- | --- |
+| Decision Model | 의사결정을 수행하는 모델 | **역할** |
+| Classification Model | 데이터를 특정 유형으로 분류하는 모델 | 출력의 형태 |
+| Regression Model | 수치를 예측하는 모델 | 출력의 형태 |
+| Ranking Model | 데이터의 상대적인 순위를 매기는 모델 | 출력의 형태 |
+| Decision Tree | 트리 형태의 판단 규칙을 쓰는 모델 | 구현 방식(알고리즘) |
+| LLM | 대규모 언어 데이터로 학습한 언어 모델 | 구현 방식(모델 종류) |
+
+분류 모델, 결정 트리, 랭킹 모델, LLM은 모두 의사결정 시스템의 구성 요소로 쓰일 수 있습니다. 다시 말해 "Decision Model"이라는 말만 듣고는 그것이 결정 트리인지, LightGBM인지, 신경망인지, 규칙 기반 시스템인지 알 수 없습니다. **Decision Model은 판단의 목적과 역할에 관한 개념이지, 특정 머신러닝 알고리즘을 가리키는 이름이 아니기 때문입니다.**
+
+특히 Decision Tree와 이름이 비슷해 헷갈리기 쉬운데, Decision Tree는 Decision Model을 구현하는 여러 방법 중 하나입니다.
+
+---
+
+## 9. 실무에서 Decision Model을 운영하는 방식
+
+실무에서는 예측 모델에 최종 판단까지 무조건 맡기지 않습니다. **예측 모델과 의사결정 정책을 분리**해서 구성하는 경우가 많습니다. 대출 심사를 예로 들겠습니다.
+
+![예측 모델과 의사결정 정책을 분리한 구조](./prediction_policy.webp)
+
+| 단계 | 하는 일 |
+| --- | --- |
+| Prediction Model | 신청자의 연체 확률을 예측한다 |
+| Calibration | 예측 확률이 실제 연체율과 맞도록 보정한다 |
+| Decision Policy | 임계값과 비즈니스 규칙으로 행동을 정한다 |
+| 결과 | 자동 승인, 사람이 검토, 자동 거절 |
+
+임계값을 하나가 아니라 두 개(5%, 20%) 두어 판단을 세 갈래로 나눈 점도 눈여겨볼 부분입니다. 모델이 확신하는 구간은 자동으로 처리하고, 애매한 구간만 사람에게 넘깁니다. 이렇게 사람이 판단 과정 안에 들어가는 구조를 **Human-in-the-loop** 라고 합니다.
+
+이 구조의 장점은 분명합니다.
+
+- **모델은 사실에 대한 추정치를 제공하고, 정책은 그 추정치로 어떤 행동을 할지 정합니다.** 각자의 책임이 분리됩니다.
+- 경기가 나빠져 대출 기준을 보수적으로 바꿔야 할 때, 모델을 다시 학습하지 않고 정책의 임계값만 20%에서 15%로 낮추면 됩니다.
+- "왜 거절됐나요?"라는 질문에 "연체 확률이 20% 이상이라 정책상 자동 거절됐습니다"처럼 답할 수 있습니다.
+
+---
+
+## 10. 핵심 개념 정리
+
+| 질문 | 답 |
+| --- | --- |
+| Decision Model이란? | 주어진 정보로 일정한 기준에 따라 판단을 내리는 모델. 사람의 판단 과정(정보 수집 → 기준 적용 → 결론)을 시스템으로 옮긴 것 |
+| 반드시 AI인가? | 아니다. 규칙만으로도 구현할 수 있다 |
+| 반드시 학습해야 하는가? | 아니다. 구현 방식에 따라 다르다 |
+| 머신러닝에서는 어떻게 만드는가? | 데이터로 판단에 필요한 패턴과 파라미터(가중치, 편향)를 학습한다 |
+| 판단 결과는 항상 확률인가? | 아니다. 분류, 수치, 순위, 행동 등이 될 수 있다 |
+| 확률과 판단은 같은가? | 아니다. 확률은 모델이 계산하고, 판단은 Threshold와 정책이 정한다 |
+| Decision Tree와 같은가? | 아니다. Decision Tree는 Decision Model을 구현하는 방법 중 하나다 |
+| LLM이 반드시 필요한가? | 아니다. LLM 없이도 완전히 독립적으로 운영할 수 있다 |
+
+---
+
+## 11. 이어서 공부할 것
+
+Decision Model을 머신러닝 관점에서 더 깊게 이해하고 싶다면 아래 순서로 공부하는 것을 권합니다.
+
+| 순서 | 개념 | 답하는 질문 |
+| --- | --- | --- |
+| 1 | Feature & Label | 모델은 무엇을 입력받고 무엇을 학습하는가? |
+| 2 | Weight & Bias | 모델 내부의 판단 기준은 어떻게 표현되는가? |
+| 3 | Loss Function | 모델이 틀렸다는 것을 어떻게 수치로 나타내는가? |
+| 4 | Gradient Descent | 모델의 파라미터를 어떻게 개선하는가? |
+| 5 | Logistic Regression | 계산값을 어떻게 확률과 분류 결과로 바꾸는가? |
+| 6 | Decision Tree / Random Forest / LightGBM | 더 복잡한 판단 기준은 어떻게 학습하는가? |
+| 7 | Precision / Recall / F1 Score | 모델이 얼마나 정확하게 판단하는가? |
+| 8 | Confidence & Calibration | 모델의 판단을 얼마나 믿을 수 있는가? |
+| 9 | Decision Theory & Decision Policy | 예측 결과를 어떻게 최적의 의사결정으로 연결하는가? |
+
+머신러닝과 LLM을 쓰는 시스템에서는 예측, 확률 보정, 의사결정 정책, 사람의 검토를 분리하거나 결합하는 Hybrid Decision Management와 Human-in-the-loop 구조도 중요하게 다뤄집니다. 그래도 지금 단계에서 가장 중요한 것은 **판단 기준을 사람이 정의하는 모델과 데이터로부터 판단 기준을 학습하는 모델의 근본적인 차이**를 이해하는 것입니다.
+
+---
+
+#### 📕 Reference
+
+- Object Management Group, [Decision Model and Notation (DMN)](https://www.omg.org/dmn/)
+- Stuart Russell, Peter Norvig, 『Artificial Intelligence: A Modern Approach』, 4th Edition, Pearson, 2020, Chapter 16 "Making Simple Decisions"
+- Christopher M. Bishop, 『Pattern Recognition and Machine Learning』, Springer, 2006, Chapter 1.5 "Decision Theory", Chapter 4 "Linear Models for Classification"
+- Aurélien Géron, 『Hands-On Machine Learning with Scikit-Learn, Keras, and TensorFlow』, 3rd Edition, O'Reilly, 2022, Chapter 3 "Classification" (Precision/Recall Trade-off), Chapter 4 "Training Models" (Logistic Regression)
+- James Taylor, 『Decision Management Systems: A Practical Guide to Using Business Rules and Predictive Analytics』, IBM Press, 2011
+- Alexandru Niculescu-Mizil, Rich Caruana, Predicting Good Probabilities with Supervised Learning, ICML 2005
+- Chuan Guo, Geoff Pleiss, Yu Sun, Kilian Q. Weinberger, On Calibration of Modern Neural Networks, ICML 2017
+- scikit-learn User Guide, [Probability calibration](https://scikit-learn.org/stable/modules/calibration.html), [Tuning the decision threshold for class prediction](https://scikit-learn.org/stable/modules/classification_threshold.html)
