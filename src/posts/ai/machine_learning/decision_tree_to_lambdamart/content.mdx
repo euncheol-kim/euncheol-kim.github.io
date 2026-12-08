@@ -1,0 +1,969 @@
+---
+title: "결정 트리에서 LambdaMART까지: 순위를 학습하는 모델"
+desc: "검색 결과의 순서를 사람이 정한 규칙 대신 데이터로 정하는 방법을 쇼핑몰 상품 검색 예시로 정리합니다. Feature와 Label, 결정 트리가 분기를 고르는 방식, 작은 트리를 더해 가는 그래디언트 부스팅, 분류와 순위 학습(Learning to Rank)의 차이, LambdaMART가 학습하는 것, LightGBM으로 학습한 트리를 파일로 저장해 라이브러리 없이 추론하는 구조, 그리고 Hit@K·NDCG 평가와 실무에서 조심할 점까지 다룹니다."
+date: 2026-12-09 02:12
+thumbnail: ./thumbnail.webp
+isHot: false
+isVisible: true
+tags: AI, Machine Learning, Decision Tree, Gradient Boosting, Learning to Rank, LambdaMART, LightGBM
+---
+
+### 🌱 포스팅 작성 이유
+
+[머신러닝 기초](/blog/groups/ai/machine_learning/machine_learning_basics)에서 학습이 결국 숫자를 찾는 일이라는 것을, [Decision Model](/blog/groups/ai/decision_intelligence/decision_model_fundamentals)에서 점수로 판단을 내리는 구조를 정리했습니다. 실무에서 "후보 여러 개 중 무엇을 위에 보여 줄지"를 정하는 모델로 결정 트리 기반의 LambdaMART를 자주 만나는데, 이름만 알고 안에서 무슨 일이 일어나는지는 막연했습니다.
+
+이 글에서는 쇼핑몰 상품 검색을 예로 들어, 규칙으로 순서를 정하던 방식에서 출발해 결정 트리, 그래디언트 부스팅, 순위 학습, LambdaMART까지 차례로 쌓아 올립니다. 마지막으로 학습한 모델을 서버가 어떻게 쓰는지, 성능은 어떻게 재는지까지 정리합니다.
+
+---
+
+## 1. 순서를 정해야 하는 문제
+
+쇼핑몰에서 "무선 이어폰"을 검색하면 검색 엔진이 관련 상품을 수백 개 찾아옵니다. 사용자는 위쪽 몇 개만 보기 때문에, **찾는 것보다 어떤 순서로 보여 주느냐**가 매출을 좌우합니다.
+
+후보 상품마다 다음과 같은 정보가 있다고 하겠습니다.
+
+| 상품 | 상품명에 검색어가 있다 | 같은 카테고리다 | 리뷰 수 | 품절 |
+| --- | --- | --- | --- | --- |
+| 상품 A | O | O | 250 | X |
+| 상품 B | O | X | 40 | X |
+| 상품 C | X | O | 320 | X |
+
+### 1.1 규칙으로 점수를 매기기
+
+가장 먼저 떠오르는 방법은 개발자가 점수 규칙을 직접 쓰는 것입니다.
+
+<CodeTabs>
+
+```java
+int calculateScore(Product product) {
+    int score = 0;
+    if (product.titleMatch()) score += 10;
+    if (product.categoryMatch()) score += 20;
+    if (product.reviewCount() >= 100) score += 5;
+    return score;
+}
+```
+
+```kotlin
+fun calculateScore(product: Product): Int {
+    var score = 0
+    if (product.titleMatch) score += 10
+    if (product.categoryMatch) score += 20
+    if (product.reviewCount >= 100) score += 5
+    return score
+}
+```
+
+```python
+def calculate_score(product):
+    score = 0
+    if product.title_match:
+        score += 10
+    if product.category_match:
+        score += 20
+    if product.review_count >= 100:
+        score += 5
+    return score
+```
+
+```javascript
+function calculateScore(product) {
+  let score = 0;
+  if (product.titleMatch) score += 10;
+  if (product.categoryMatch) score += 20;
+  if (product.reviewCount >= 100) score += 5;
+  return score;
+}
+```
+
+</CodeTabs>
+
+점수순으로 정렬하면 A(35점), C(25점), B(10점) 순서가 됩니다. 코드는 단순하지만 숫자 하나하나에 답하기 어려운 질문이 붙습니다.
+
+- 상품명에 검색어가 있으면 왜 10점이고, 카테고리가 같으면 왜 20점인가?
+- 리뷰 기준은 왜 100개인가? 99개와 100개가 그렇게 다른가?
+- "이어폰"과 "캠핑 의자"에서 같은 규칙이 통하는가?
+- 새 Feature(가격, 배송 속도)를 추가하면 기존 점수는 어떻게 다시 맞추는가?
+
+규칙은 사람이 본 몇 가지 사례에서 나오기 때문에, 처음 보는 검색어에서는 잘 맞지 않습니다. 반면 쇼핑몰에는 **사용자가 실제로 무엇을 클릭하고 샀는지**가 로그로 매일 쌓입니다. 이 기록에서 점수 규칙을 찾게 하는 것이 머신러닝 방식입니다.
+
+| | 규칙 기반 | 머신러닝 |
+| --- | --- | --- |
+| 사람이 주는 것 | 규칙 + 입력 | 과거 입력 + 과거 정답 |
+| 결과물 | 점수 | 점수를 내는 규칙(모델) |
+| 규칙이 틀리면 | 개발자가 숫자를 고친다 | 새 데이터로 다시 학습한다 |
+
+학습이 끝난 모델은 별도의 AI 서버에서 계속 돌아가야 하는 무언가가 아닙니다. 학습으로 만들어진 판단 함수와 그 숫자들의 묶음이고, 파일로 저장해 두면 그 파일을 해석하는 프로그램만으로 판단할 수 있습니다.
+
+이렇게 입력을 보고 판단을 내리는 모델을 넓게 [Decision Model](/blog/groups/ai/decision_intelligence/decision_model_fundamentals)이라고 부릅니다. Decision Model은 특정 알고리즘의 이름이 아니라 역할의 이름이라, 만드는 방법이 여럿입니다.
+
+| 만드는 방법 | 예 |
+| --- | --- |
+| 규칙 기반 | 위의 `calculateScore` |
+| 머신러닝 기반: 결정 트리 | 이 글에서 다룰 LambdaMART |
+| 머신러닝 기반: 신경망 | 딥러닝 추천 모델 |
+| LLM 기반 | 문서를 읽고 판정하는 LLM 호출 |
+
+---
+
+## 2. Feature와 Label
+
+모델을 만들기 전에 데이터를 모델이 읽을 수 있는 모양으로 바꿔야 합니다.
+
+| 용어 | 의미 | 상품 검색 예시 |
+| --- | --- | --- |
+| Feature | 판단에 쓰는 입력값 | 상품명 일치 여부, 리뷰 수 |
+| Label | 학습할 때 알려 주는 정답 | 사용자가 구매했는가 |
+| Training | 데이터로 모델을 만드는 과정 | LightGBM으로 트리 생성 |
+| Model | 학습으로 만들어진 판단 구조 | 저장된 트리 200개 |
+| Inference | 학습된 모델로 새 입력을 계산하는 과정 | 새 검색어의 후보 상품 점수 계산 |
+
+### 2.1 Feature: 상품을 숫자 배열로 바꾸기
+
+결정 트리 모델은 상품 상세 페이지의 글을 사람처럼 읽지 않습니다. 개발자가 상품과 검색어를 비교해 **숫자로 바꿔 주어야** 합니다. 이 과정을 **Feature Extraction(특징 추출)** 이라고 합니다.
+
+```python
+product_a_features = {
+    "title_match": 1,       # 상품명에 검색어가 있다
+    "category_match": 1,    # 검색어와 같은 카테고리다
+    "review_count": 250,    # 리뷰 수
+    "sold_out": 0,          # 품절이 아니다
+}
+```
+
+모델에 넘길 때는 정해진 순서의 숫자 배열이 됩니다. 이 배열을 **Feature Vector(특징 벡터)** 라고 합니다.
+
+```python
+feature_vector = [1, 1, 250, 0]
+```
+
+모델이 볼 수 있는 것은 이 숫자뿐입니다. 구매에 영향을 주는 정보(가격 경쟁력, 무료 배송)가 Feature에 없으면 알고리즘이 아무리 좋아도 그 정보를 쓸 수 없습니다. 그래서 실무에서는 모델보다 **어떤 Feature를 만들지**에 더 많은 시간을 씁니다.
+
+### 2.2 Label: 사용자의 반응을 정답으로 쓰기
+
+Label은 "이 상품이 이 검색어에 얼마나 맞는 결과였는가"입니다. 쇼핑몰에서는 사용자의 반응을 등급으로 바꿔 씁니다.
+
+| 사용자의 반응 | Label |
+| --- | --- |
+| 노출만 되고 지나쳤다 | 0 |
+| 클릭했다 | 1 |
+| 구매했다 | 2 |
+
+이런 데이터를 수많은 검색에 대해 모읍니다.
+
+| 검색 ID | 검색어 | 상품 | 상품명 일치 | 같은 카테고리 | 리뷰 수 | Label |
+| --- | --- | --- | --- | --- | --- | --- |
+| Q1 | 무선 이어폰 | A | 1 | 1 | 250 | 1 |
+| Q1 | 무선 이어폰 | B | 1 | 0 | 40 | 0 |
+| Q1 | 무선 이어폰 | C | 0 | 1 | 320 | 2 |
+| Q2 | 캠핑 의자 | D | 1 | 1 | 190 | 2 |
+| Q2 | 캠핑 의자 | E | 1 | 0 | 70 | 0 |
+| Q3 | 텀블러 | F | 0 | 1 | 130 | 1 |
+| Q3 | 텀블러 | G | 1 | 0 | 20 | 0 |
+
+정답이 붙은 데이터로 학습하는 이 방식이 **지도 학습(Supervised Learning)** 입니다.
+
+---
+
+## 3. 결정 트리(Decision Tree)
+
+결정 트리는 Feature에 대한 질문을 차례로 던지고, 마지막에 도착한 곳의 값을 답으로 내는 모델입니다. 자료구조의 이진 트리와 모양이 같습니다.
+
+![결정 트리: 질문을 따라 내려가 점수를 얻는다](./decision_tree.webp)
+
+| 구성 요소 | 설명 |
+| --- | --- |
+| Root Node | 가장 먼저 묻는 질문 |
+| Decision Node | Feature 하나를 기준값과 비교하는 질문 |
+| Branch | 답(Yes/No)에 따라 내려가는 길 |
+| Leaf Node | 더 묻지 않고 값을 돌려주는 끝 |
+| Threshold | 비교의 기준값 (리뷰 100개 등) |
+| Depth | Root Node에서 내려간 단계 수 |
+
+### 3.1 if-else와 무엇이 다른가
+
+그림의 트리를 코드로 옮기면 if-else가 됩니다.
+
+<CodeTabs>
+
+```java
+double predict(Product product) {
+    if (product.titleMatch()) {
+        return product.categoryMatch() ? 0.8 : 0.2;
+    }
+    return product.reviewCount() >= 100 ? 0.4 : -0.5;
+}
+```
+
+```kotlin
+fun predict(product: Product): Double =
+    if (product.titleMatch) {
+        if (product.categoryMatch) 0.8 else 0.2
+    } else {
+        if (product.reviewCount >= 100) 0.4 else -0.5
+    }
+```
+
+```python
+def predict(product):
+    if product.title_match:
+        return 0.8 if product.category_match else 0.2
+    return 0.4 if product.review_count >= 100 else -0.5
+```
+
+```javascript
+function predict(product) {
+  if (product.titleMatch) {
+    return product.categoryMatch ? 0.8 : 0.2;
+  }
+  return product.reviewCount >= 100 ? 0.4 : -0.5;
+}
+```
+
+</CodeTabs>
+
+실행 구조는 개발자가 쓴 조건문과 똑같습니다. 차이는 **누가 썼느냐**입니다. 어떤 Feature를 먼저 물을지, 기준값을 100으로 할지 80으로 할지, Leaf에서 몇 점을 줄지를 사람이 아니라 학습 알고리즘이 데이터를 보고 정합니다.
+
+그림에서 상품명에 검색어가 있는 상품은 리뷰 수를 묻지 않습니다. 결정 트리는 모든 Feature를 매번 보지 않고, **경로마다 그 상황에서 중요한 질문만** 묻습니다. 가중치를 곱해 더하는 선형 모델과 다른 점입니다.
+
+### 3.2 트리는 질문을 어떻게 고르는가
+
+구매 여부(1/0)가 붙은 상품 10개가 있다고 하겠습니다.
+
+| 상품 | 상품명 일치 | 리뷰 수 | 구매 |
+| --- | --- | --- | --- |
+| A | 1 | 250 | 1 |
+| B | 1 | 180 | 1 |
+| C | 1 | 150 | 1 |
+| D | 0 | 140 | 1 |
+| E | 1 | 110 | 1 |
+| F | 1 | 80 | 0 |
+| G | 0 | 60 | 0 |
+| H | 0 | 50 | 0 |
+| I | 0 | 30 | 0 |
+| J | 0 | 20 | 0 |
+
+알고리즘은 가능한 질문을 하나씩 대 보며 데이터가 얼마나 잘 갈라지는지 봅니다.
+
+| 질문 | Yes 쪽 | No 쪽 | 결과 |
+| --- | --- | --- | --- |
+| 상품명에 검색어가 있는가? | 구매 4 / 미구매 1 | 구매 1 / 미구매 4 | 섞여 있다 |
+| 리뷰가 100개 이상인가? | 구매 5 / 미구매 0 | 구매 0 / 미구매 5 | 완전히 갈렸다 |
+
+이 데이터에서는 리뷰 수 질문이 훨씬 낫습니다. 알고리즘은 이렇게 **Feature와 기준값의 조합을 모두 시험해 가장 잘 가르는 것**을 고르고, 갈라진 각 쪽에서 같은 일을 반복해 트리를 키웁니다. 리뷰 수처럼 연속된 값은 정렬한 뒤 인접한 값 사이(110과 80 사이 등)를 기준값 후보로 시험합니다.
+
+"잘 가른다"를 재는 방법은 모델마다 다릅니다.
+
+| 모델 | 분기를 고르는 기준 |
+| --- | --- |
+| 분류 트리 | 지니 불순도(Gini Impurity), 엔트로피(Entropy) |
+| 회귀 트리 | 제곱 오차(Squared Error)가 가장 많이 줄어드는 분기 |
+| 그래디언트 부스팅 트리 | 손실 함수의 기울기(Gradient)와 2차 미분(Hessian)으로 계산한 이득(Gain) |
+
+### 3.3 깊이가 의미하는 것
+
+깊이가 d인 이진 트리는 Leaf Node를 최대 2<sup>d</sup>개 가집니다.
+
+| 최대 깊이 | 최대 Leaf Node 수 | 한 번 예측할 때 비교 횟수 |
+| --- | --- | --- |
+| 1 | 2 | 1 |
+| 3 | 8 | 3 |
+| 5 | 32 | 5 |
+| 10 | 1,024 | 10 |
+
+깊을수록 복잡한 조건을 표현할 수 있지만, 깊이 10이면 상품을 1,024칸으로 잘게 나눠 칸마다 한두 개만 남습니다. 학습 데이터의 우연한 특징까지 외워 버리는 **과대적합(Overfitting)** 이 일어납니다. 그래서 큰 트리 하나 대신 **얕은 트리를 여러 개** 쓰는 방법이 나왔습니다.
+
+---
+
+## 4. 그래디언트 부스팅(Gradient Boosting)
+
+여러 모델의 결과를 합쳐 하나의 모델로 쓰는 것을 **앙상블(Ensemble)** 이라고 합니다. 그래디언트 부스팅은 앙상블 방법 중 하나로, **앞 트리들이 틀린 만큼을 다음 트리가 학습**하도록 트리를 하나씩 순서대로 만듭니다.
+
+![그래디언트 부스팅: 작은 트리의 점수를 더한다](./boosting_sum.webp)
+
+### 4.1 틀린 부분을 보완한다는 것
+
+이해를 위해 순위가 아니라 숫자 하나를 맞히는 문제로 보겠습니다. 정답이 10이고, 모델은 0에서 출발합니다.
+
+| 단계 | 이번 트리가 더한 값 | 누적 예측 | 남은 오차 |
+| --- | --- | --- | --- |
+| Tree 1 | +6 | 6 | 4 |
+| Tree 2 | +2 | 8 | 2 |
+| Tree 3 | +1 | 9 | 1 |
+| Tree 4 | +0.5 | 9.5 | 0.5 |
+
+Tree 2는 정답 10을 처음부터 맞히려 하지 않습니다. Tree 1이 남긴 오차 4를 줄이는 방향만 학습합니다. 각 트리는 얕아서 혼자서는 약하지만, 수백 개가 차례로 오차를 깎아 내면 정확한 모델이 됩니다.
+
+정확히는 "남은 오차" 대신 **손실 함수의 기울기(Gradient)** 를 다음 트리의 목표로 씁니다. 제곱 오차에서는 기울기가 곧 남은 오차라서 위 표와 같아지고, 순위 문제처럼 손실이 다른 모양이어도 같은 틀로 학습할 수 있습니다. 이름에 Gradient가 붙은 이유입니다.
+
+또 각 트리가 찾은 값을 그대로 더하지 않고 **학습률(learning rate)** 을 곱해 조금만 더합니다. 학습률이 0.05라면 Tree 1은 +6이 아니라 +0.3만 더합니다. 대신 트리를 더 많이 만들어 천천히 다가가며, 이렇게 하면 한 트리의 실수에 덜 흔들립니다.
+
+### 4.2 최종 점수는 트리 점수의 합이다
+
+학습이 끝나면 상품 하나의 점수는 모든 트리가 돌려준 값의 합입니다.
+
+<Formula caption="x는 상품의 Feature Vector, T_m(x)는 m번째 트리가 돌려주는 값">F(x) = Σ<sub>m=1</sub><sup>200</sup> T<sub>m</sub>(x)</Formula>
+
+| 트리 | 상품 A에 돌려준 값 |
+| --- | --- |
+| Tree 1 | +0.30 |
+| Tree 2 | −0.15 |
+| Tree 3 | +0.25 |
+| … | … |
+| Tree 200 | +0.02 |
+| **합계** | **1.87** |
+
+학습할 때는 앞 트리의 결과에 기대어 다음 트리를 만들지만, 추론할 때 Tree 1의 출력이 Tree 2의 입력이 되지는 않습니다. **모든 트리가 같은 Feature Vector를 받아 각자 값을 내고, 그 값을 더할 뿐**입니다.
+
+### 4.3 트리가 200개면 느리지 않을까
+
+깊이 3인 트리는 한 상품에 대해 비교를 최대 3번 합니다. 트리가 200개면 상품 하나에 최대 600번입니다.
+
+| 후보 상품 수 | 트리 개수 | 깊이 | 최대 비교 횟수 |
+| --- | --- | --- | --- |
+| 1 | 200 | 3 | 600 |
+| 100 | 200 | 3 | 60,000 |
+| 1,000 | 200 | 3 | 600,000 |
+
+숫자 비교 수십만 번은 CPU 한 코어에서 밀리초 단위로 끝납니다. GPU나 거대한 신경망이 필요 없어서, 일반 API 서버 안에서 요청마다 계산해도 충분히 빠릅니다. 실제 지연 시간은 비교보다 Feature를 계산하는 데(데이터 조회 등) 더 많이 쓰이는 경우가 많습니다.
+
+---
+
+## 5. Learning to Rank
+
+**Learning to Rank(LTR, 순위 학습)** 는 후보 여러 개를 알맞은 순서로 늘어놓는 방법을 학습하는 문제입니다. 검색 엔진, 상품 추천, 문서 추천에서 씁니다.
+
+### 5.1 분류와 순위 학습은 질문이 다르다
+
+| | 분류 (Classification) | 순위 학습 (Learning to Rank) |
+| --- | --- | --- |
+| 묻는 것 | 이 상품이 구매될까? | 이 상품이 저 상품보다 위에 있어야 할까? |
+| 학습 단위 | 상품 하나 | 같은 검색어의 상품 묶음 |
+| 출력 | 확률 (0\~1) | 순서를 정하기 위한 점수 |
+| 잘했다의 기준 | 각 상품의 정답을 맞혔는가 | 묶음 안의 순서가 맞는가 |
+
+분류 모델이 낸 확률을 내림차순으로 정렬해도 순위는 만들어집니다. 하지만 분류는 모든 상품의 확률을 똑같이 정확하게 맞히려 애씁니다. 사용자는 위쪽 몇 개만 보므로, 20위와 21위의 확률을 잘 맞히는 것은 별 의미가 없고 **1위가 맞는지**가 훨씬 중요합니다. 순위 학습은 이 차이를 학습 목표에 직접 넣습니다.
+
+### 5.2 Group: 같은 검색어끼리만 비교한다
+
+순위 학습에서 가장 중요한 개념이 **Group(그룹)** 입니다.
+
+| Group | 검색어 | 상품과 Label |
+| --- | --- | --- |
+| Q1 | 무선 이어폰 | A(1), B(0), C(2) |
+| Q2 | 캠핑 의자 | D(2), E(0) |
+| Q3 | 텀블러 | F(1), G(0) |
+
+"무선 이어폰"의 상품 C가 "캠핑 의자"의 상품 D보다 나은지는 의미가 없는 질문입니다. 모델이 지켜야 할 것은 이것뿐입니다.
+
+- Q1에서는 C가 A보다, A가 B보다 위에 있어야 한다
+- Q2에서는 D가 E보다 위에 있어야 한다
+- Q3에서는 F가 G보다 위에 있어야 한다
+
+SQL로 치면 `GROUP BY query_id` 안에서만 순서를 비교하는 것과 같습니다. LightGBM에는 그룹마다 몇 행인지를 배열로 넘깁니다.
+
+```python
+group = [3, 2, 2]
+```
+
+처음 3행이 첫 번째 그룹, 다음 2행이 두 번째, 마지막 2행이 세 번째라는 뜻입니다. 그래서 **같은 그룹의 행은 연속으로 붙어 있어야** 합니다. 데이터를 섞어 버리면 그룹이 엉뚱하게 나뉩니다.
+
+---
+
+## 6. LambdaMART
+
+LambdaMART는 순위 학습을 그래디언트 부스팅 트리로 푸는 알고리즘입니다. 이름이 두 부분으로 되어 있습니다.
+
+| 부분 | 뜻 |
+| --- | --- |
+| MART (Multiple Additive Regression Trees) | 회귀 트리를 여러 개 더하는 모델. 그래디언트 부스팅 트리의 다른 이름 |
+| Lambda | 순위가 좋아지는 방향을 알려 주는 값(λ). LambdaRank에서 왔다 |
+
+관련 용어의 관계를 정리하면 다음과 같습니다.
+
+| 층 | 이름 | 역할 |
+| --- | --- | --- |
+| 문제 | Learning to Rank | 후보의 순서를 학습하는 문제 |
+| 알고리즘 | LambdaMART | 그 문제를 부스팅 트리로 푸는 방법 |
+| 라이브러리 | LightGBM, XGBoost | 알고리즘을 구현한 도구 (`objective="lambdarank"`) |
+| 결과물 | 학습된 트리 수백 개 | 실제로 점수를 계산하는 모델 |
+| 파일 | `ranker.json` 등 | 트리를 숫자로 저장한 것 |
+
+### 6.1 LambdaMART는 무엇을 학습하는가
+
+학습 도중 모델이 "무선 이어폰"의 상품들에 다음과 같이 점수를 냈다고 하겠습니다.
+
+| 순위 | 상품 | 점수 | 실제 반응 |
+| --- | --- | --- | --- |
+| 1 | A | 2.1 | 노출만 |
+| 2 | C | 1.8 | 노출만 |
+| 3 | B | 1.2 | **구매** |
+| 4 | D | 0.5 | 노출만 |
+
+사용자가 산 상품이 3위에 있습니다. LambdaMART는 같은 그룹 안의 **상품 쌍**을 보고, 순서가 뒤집힌 쌍(B가 A보다 아래, B가 C보다 아래)마다 "B의 점수는 올리고 상대의 점수는 내려라"라는 힘을 계산합니다. 이 힘이 λ(람다)이고, 다음 트리는 이 λ를 목표로 학습합니다.
+
+![LambdaMART: 구매한 상품을 위로 올리도록 학습한다](./rank_reorder.webp)
+
+핵심은 힘의 **크기**입니다. 두 상품의 자리를 바꿨을 때 순위 품질 지표(주로 NDCG)가 얼마나 달라지는지를 λ에 곱합니다. 1위와 3위를 바꾸는 것은 사용자 경험에 큰 차이를 만들지만, 48위와 50위를 바꾸는 것은 거의 차이가 없습니다. 그래서 LambdaMART는 **위쪽 순위의 실수를 더 무겁게** 고칩니다. 사람이 위쪽만 본다는 사실이 학습에 그대로 들어간 셈입니다.
+
+### 6.2 점수(Score)는 확률이 아니다
+
+학습이 끝난 모델이 다음 점수를 냈다고 하겠습니다.
+
+| 상품 | Score | 순위 |
+| --- | --- | --- |
+| C | 2.41 | 1 |
+| A | 1.82 | 2 |
+| B | 0.92 | 3 |
+| D | −0.31 | 4 |
+
+2.41은 다음 중 어느 것도 아닙니다.
+
+- 구매될 확률이 241%다
+- C가 A보다 2.41 / 1.82 ≈ 1.32배 좋다
+- 다른 검색어의 2.41점 상품과 같은 수준이다
+
+LambdaMART의 점수는 **같은 그룹 안에서 순서를 정하기 위한 값**입니다. 범위가 정해져 있지 않고 음수도 나옵니다. "1위 상품이 맞을 확률"을 화면에 보여 줘야 한다면 점수를 그대로 쓰지 말고, 별도의 검증 데이터로 점수와 실제 구매 비율의 관계를 맞추는 **보정(Calibration)** 을 거쳐야 합니다.
+
+---
+
+## 7. 코드로 보기
+
+### 7.1 LightGBM으로 학습하기
+
+LightGBM은 Python 라이브러리 중심이라 학습 코드는 Python으로만 씁니다. 아래는 구조를 보이기 위한 작은 예제입니다.
+
+```python
+import pandas as pd
+from lightgbm import LGBMRanker
+
+FEATURE_NAMES = ["title_match", "category_match", "review_count", "sold_out"]
+
+training_data = pd.DataFrame(
+    [
+        # 검색 ID, 상품 ID, 상품명 일치, 같은 카테고리, 리뷰 수, 품절, Label
+        ("Q1", "A", 1, 1, 250, 0, 1),
+        ("Q1", "B", 1, 0, 40, 0, 0),
+        ("Q1", "C", 0, 1, 320, 0, 2),
+        ("Q2", "D", 1, 1, 190, 0, 2),
+        ("Q2", "E", 1, 0, 70, 0, 0),
+        ("Q3", "F", 0, 1, 130, 0, 1),
+        ("Q3", "G", 1, 0, 20, 1, 0),
+    ],
+    columns=["query_id", "product_id", *FEATURE_NAMES, "label"],
+)
+
+# 같은 검색어의 행이 연속으로 붙도록 정렬한다
+training_data = training_data.sort_values("query_id", kind="stable")
+
+# 검색어마다 후보 상품이 몇 개인지: [3, 2, 2]
+group_sizes = training_data.groupby("query_id", sort=False).size().tolist()
+
+ranker = LGBMRanker(
+    objective="lambdarank",
+    n_estimators=200,
+    max_depth=3,
+    num_leaves=8,
+    learning_rate=0.05,
+    min_child_samples=1,
+    random_state=42,
+)
+
+ranker.fit(
+    training_data[FEATURE_NAMES],
+    training_data["label"],
+    group=group_sizes,
+)
+```
+
+| 파라미터 | 값 | 의미 |
+| --- | --- | --- |
+| `objective` | `lambdarank` | 순위 학습 목적 함수 (LambdaMART) |
+| `n_estimators` | 200 | 만들 트리 개수 |
+| `max_depth` | 3 | 트리 하나의 최대 깊이 |
+| `num_leaves` | 8 | 트리 하나의 최대 Leaf Node 수 (깊이 3이면 최대 8) |
+| `learning_rate` | 0.05 | 각 트리의 값을 얼마나 줄여서 더할지 |
+| `min_child_samples` | 1 | Leaf Node 하나에 있어야 하는 최소 행 수 |
+| `random_state` | 42 | 같은 결과를 다시 얻기 위한 난수 고정값 |
+
+`min_child_samples=1`은 7행짜리 예제에서도 분기가 생기게 하려고 낮춘 값입니다. 실제 데이터에서 이렇게 두면 행 하나짜리 Leaf가 생겨 과대적합되기 쉬우므로, 검증 데이터를 보며 정해야 합니다. Label은 0, 1, 2처럼 정수 등급이어야 하고, LightGBM은 기본으로 등급 i에 2<sup>i</sup> − 1의 이득(Gain)을 줍니다. 구매(2)가 클릭(1)보다 세 배 무겁게 취급됩니다.
+
+### 7.2 학습한 트리를 파일로 저장하기
+
+```python
+import json
+from pathlib import Path
+
+model = ranker.booster_.dump_model()
+
+Path("ranker.json").write_text(
+    json.dumps(model, ensure_ascii=False, indent=2),
+    encoding="utf-8",
+)
+```
+
+`dump_model()`은 학습한 트리 전체를 JSON으로 바꿀 수 있는 딕셔너리로 돌려줍니다. 실제 결과는 `tree_info` 배열 안에 트리마다 `tree_structure`가 들어 있고, 결측값을 어느 쪽으로 보낼지(`default_left`) 같은 필드도 함께 있습니다. 구조만 남기면 다음과 같습니다.
+
+```json
+{
+  "feature_names": ["title_match", "category_match", "review_count", "sold_out"],
+  "trees": [
+    {
+      "split_feature": 0,
+      "threshold": 0.5,
+      "left_child": { "leaf_value": -0.3 },
+      "right_child": { "leaf_value": 0.5 }
+    },
+    {
+      "split_feature": 2,
+      "threshold": 99.5,
+      "left_child": { "leaf_value": -0.2 },
+      "right_child": { "leaf_value": 0.3 }
+    },
+    {
+      "split_feature": 3,
+      "threshold": 0.5,
+      "left_child": { "leaf_value": 0.1 },
+      "right_child": { "leaf_value": -0.6 }
+    }
+  ]
+}
+```
+
+첫 번째 트리는 "0번 Feature(`title_match`)가 0.5 이하면 왼쪽(−0.3), 아니면 오른쪽(+0.5)"이라는 뜻입니다. 학습률은 이미 `leaf_value`에 곱해져 저장되므로, 추론할 때 다시 곱하지 않습니다.
+
+모델 파일에 들어 있는 것은 **어떤 Feature를, 어떤 기준값과 비교해, 어느 쪽으로 가서, 몇 점을 받는지**가 전부입니다. 이 숫자만 있으면 학습 라이브러리 없이도 점수를 계산할 수 있습니다.
+
+### 7.3 라이브러리 없이 추론하기
+
+위 JSON의 트리 3개로 "무선 이어폰"의 후보 상품 4개에 점수를 매기고 정렬해 보겠습니다.
+
+<CodeTabs>
+
+```java
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public class TreeRanker {
+    // 분기 노드는 feature·threshold·left·right를, Leaf Node는 value만 쓴다
+    record Node(int feature, double threshold, Node left, Node right, double value) {
+        static Node leaf(double value) {
+            return new Node(-1, 0, null, null, value);
+        }
+
+        static Node split(int feature, double threshold, Node left, Node right) {
+            return new Node(feature, threshold, left, right, 0);
+        }
+
+        boolean isLeaf() {
+            return left == null;
+        }
+    }
+
+    static double predictTree(Node node, double[] features) {
+        Node current = node;
+        while (!current.isLeaf()) {
+            current = features[current.feature()] <= current.threshold()
+                    ? current.left()
+                    : current.right();
+        }
+        return current.value();
+    }
+
+    static double predictScore(List<Node> trees, double[] features) {
+        double score = 0;
+        for (Node tree : trees) {
+            score += predictTree(tree, features);
+        }
+        return score;
+    }
+
+    public static void main(String[] args) {
+        // Feature 순서: title_match, category_match, review_count, sold_out
+        List<Node> trees = List.of(
+                Node.split(0, 0.5, Node.leaf(-0.3), Node.leaf(0.5)),
+                Node.split(2, 99.5, Node.leaf(-0.2), Node.leaf(0.3)),
+                Node.split(3, 0.5, Node.leaf(0.1), Node.leaf(-0.6))
+        );
+
+        Map<String, double[]> products = new LinkedHashMap<>();
+        products.put("A", new double[]{1, 1, 250, 0});
+        products.put("B", new double[]{1, 0, 40, 0});
+        products.put("C", new double[]{0, 1, 320, 0});
+        products.put("D", new double[]{1, 1, 500, 1});
+
+        products.entrySet().stream()
+                .sorted((a, b) -> Double.compare(
+                        predictScore(trees, b.getValue()),
+                        predictScore(trees, a.getValue())))
+                .forEach(e -> System.out.printf("%s %.2f%n", e.getKey(), predictScore(trees, e.getValue())));
+    }
+}
+```
+
+```kotlin
+// 분기 노드는 feature·threshold·left·right를, Leaf Node는 value만 쓴다
+data class Node(
+    val feature: Int = -1,
+    val threshold: Double = 0.0,
+    val left: Node? = null,
+    val right: Node? = null,
+    val value: Double = 0.0,
+)
+
+fun leaf(value: Double) = Node(value = value)
+
+fun split(feature: Int, threshold: Double, left: Node, right: Node) =
+    Node(feature = feature, threshold = threshold, left = left, right = right)
+
+fun predictTree(node: Node, features: DoubleArray): Double {
+    var current = node
+    while (true) {
+        val left = current.left ?: return current.value
+        current = if (features[current.feature] <= current.threshold) left else current.right!!
+    }
+}
+
+fun predictScore(trees: List<Node>, features: DoubleArray): Double =
+    trees.sumOf { predictTree(it, features) }
+
+fun main() {
+    // Feature 순서: title_match, category_match, review_count, sold_out
+    val trees = listOf(
+        split(0, 0.5, leaf(-0.3), leaf(0.5)),
+        split(2, 99.5, leaf(-0.2), leaf(0.3)),
+        split(3, 0.5, leaf(0.1), leaf(-0.6)),
+    )
+
+    val products = mapOf(
+        "A" to doubleArrayOf(1.0, 1.0, 250.0, 0.0),
+        "B" to doubleArrayOf(1.0, 0.0, 40.0, 0.0),
+        "C" to doubleArrayOf(0.0, 1.0, 320.0, 0.0),
+        "D" to doubleArrayOf(1.0, 1.0, 500.0, 1.0),
+    )
+
+    products.entries
+        .sortedByDescending { predictScore(trees, it.value) }
+        .forEach { println("%s %.2f".format(it.key, predictScore(trees, it.value))) }
+}
+```
+
+```python
+def leaf(value):
+    return {"leaf_value": value}
+
+
+def split(feature, threshold, left, right):
+    return {
+        "split_feature": feature,
+        "threshold": threshold,
+        "left_child": left,
+        "right_child": right,
+    }
+
+
+def predict_tree(node: dict, features: list[float]) -> float:
+    current = node
+    while "leaf_value" not in current:
+        if features[current["split_feature"]] <= current["threshold"]:
+            current = current["left_child"]
+        else:
+            current = current["right_child"]
+    return current["leaf_value"]
+
+
+def predict_score(trees: list[dict], features: list[float]) -> float:
+    return sum(predict_tree(tree, features) for tree in trees)
+
+
+# Feature 순서: title_match, category_match, review_count, sold_out
+trees = [
+    split(0, 0.5, leaf(-0.3), leaf(0.5)),
+    split(2, 99.5, leaf(-0.2), leaf(0.3)),
+    split(3, 0.5, leaf(0.1), leaf(-0.6)),
+]
+
+products = {
+    "A": [1, 1, 250, 0],
+    "B": [1, 0, 40, 0],
+    "C": [0, 1, 320, 0],
+    "D": [1, 1, 500, 1],
+}
+
+ranked = sorted(products.items(), key=lambda p: predict_score(trees, p[1]), reverse=True)
+for name, features in ranked:
+    print(f"{name} {predict_score(trees, features):.2f}")
+```
+
+```javascript
+const leaf = (value) => ({ leaf_value: value });
+const split = (feature, threshold, left, right) => ({
+  split_feature: feature,
+  threshold,
+  left_child: left,
+  right_child: right,
+});
+
+function predictTree(node, features) {
+  let current = node;
+  while (!("leaf_value" in current)) {
+    current = features[current.split_feature] <= current.threshold
+      ? current.left_child
+      : current.right_child;
+  }
+  return current.leaf_value;
+}
+
+function predictScore(trees, features) {
+  return trees.reduce((score, tree) => score + predictTree(tree, features), 0);
+}
+
+// Feature 순서: title_match, category_match, review_count, sold_out
+const trees = [
+  split(0, 0.5, leaf(-0.3), leaf(0.5)),
+  split(2, 99.5, leaf(-0.2), leaf(0.3)),
+  split(3, 0.5, leaf(0.1), leaf(-0.6)),
+];
+
+const products = {
+  A: [1, 1, 250, 0],
+  B: [1, 0, 40, 0],
+  C: [0, 1, 320, 0],
+  D: [1, 1, 500, 1],
+};
+
+Object.entries(products)
+  .map(([name, features]) => [name, predictScore(trees, features)])
+  .sort((a, b) => b[1] - a[1])
+  .forEach(([name, score]) => console.log(`${name} ${score.toFixed(2)}`));
+```
+
+</CodeTabs>
+
+```text
+A 0.90
+B 0.40
+D 0.20
+C 0.10
+```
+
+D는 상품명도 맞고 카테고리도 같고 리뷰도 가장 많지만, 품절이라 세 번째 트리에서 −0.6을 받아 3위로 내려갔습니다. C는 리뷰가 많아도 상품명에 검색어가 없어 첫 트리에서 −0.3을 받았습니다. 트리마다 다른 Feature를 보고 낸 점수가 합쳐져 순서가 정해집니다.
+
+이 코드는 위에서 정의한 단순한 구조만 다룹니다. 실제 모델 파일을 직접 해석하려면 결측값의 분기 방향, 범주형 Feature의 분기, 비교 연산의 종류(`decision_type`)까지 처리해야 합니다. 그래서 자체 추론 코드를 만들었다면 **같은 입력에 대해 LightGBM의 `predict()` 결과와 값이 일치하는지 확인하는 테스트**를 반드시 둡니다.
+
+---
+
+## 8. 학습과 추론을 나누는 구조
+
+![학습은 미리, 추론은 요청마다](./train_serve.webp)
+
+검색 요청이 올 때마다 모델을 학습하지 않습니다. 학습은 하루에 한 번처럼 따로 돌리고, 서비스는 그 결과인 모델 파일을 읽어 계산만 합니다.
+
+| 관점 | 학습과 추론을 나눴을 때의 이점 |
+| --- | --- |
+| 의존성 | 서비스 서버에 학습 라이브러리가 없어도 된다 |
+| 배포 | 모델 파일을 버전별로 관리하고 교체할 수 있다 |
+| 성능 | 숫자 비교와 덧셈만 하므로 CPU로 충분하다 |
+| 장애 대응 | 새 모델이 나쁘면 이전 파일로 되돌린다 |
+| 확장 | 서버 여러 대가 같은 파일을 읽어 같은 결과를 낸다 |
+
+대신 자체 추론 코드가 학습 라이브러리와 같은 값을 내는지 계속 확인해야 하는 관리 비용이 생깁니다. 백엔드 관점에서는 **학습 파이프라인이 모델 파일(Model Artifact)을 만들고, 서비스는 그 파일에 의존하는 구조**로 이해하면 됩니다.
+
+---
+
+## 9. 잘 정렬했는지 재는 법
+
+### 9.1 Hit@K
+
+**Hit@K** 는 상위 K개 안에 정답(구매한 상품)이 하나라도 있는 검색의 비율입니다. 검색 1,000건으로 평가했다고 하겠습니다.
+
+| 결과 | 검색 수 |
+| --- | --- |
+| 1위가 구매한 상품 | 620 |
+| 2\~5위 안에 구매한 상품 | 230 |
+| 상위 5개 안에 없음 | 150 |
+
+이 경우 Hit@1은 0.62, Hit@5는 (620 + 230) / 1,000 = 0.85입니다.
+
+### 9.2 NDCG
+
+Hit@5는 정답이 1위에 있든 5위에 있든 똑같이 성공으로 셉니다. 하지만 사용자에게 1위와 5위는 전혀 다릅니다. **NDCG(Normalized Discounted Cumulative Gain)** 는 아래 순위일수록 점수를 깎아서 이 차이를 반영합니다.
+
+<Formula caption="rel_i는 i위 상품의 Label 등급, IDCG는 가장 이상적인 순서일 때의 DCG">DCG@K = Σ<sub>i=1</sub><sup>K</sup> <Frac top="2^rel_i − 1" bottom="log₂(i + 1)" /> , NDCG@K = <Frac top="DCG@K" bottom="IDCG@K" /></Formula>
+
+정답이 하나뿐일 때, 그 정답이 몇 위에 있느냐에 따라 NDCG@5는 다음과 같습니다.
+
+| 정답의 순위 | NDCG@5 |
+| --- | --- |
+| 1위 | 1.000 |
+| 2위 | 0.631 |
+| 3위 | 0.500 |
+| 4위 | 0.431 |
+| 5위 | 0.387 |
+| 6위 이하 | 0 |
+
+LambdaMART가 쌍의 자리를 바꿀 때 무게로 쓰는 것이 바로 이 NDCG의 변화량입니다. 평가 지표와 학습 목표가 맞물려 있는 셈입니다.
+
+| 지표 | 묻는 것 |
+| --- | --- |
+| Hit@1 | 1위가 정답인가? |
+| Hit@K | 상위 K개 안에 정답이 있는가? |
+| MRR | 첫 정답이 평균적으로 얼마나 위에 있는가? (1 / 첫 정답 순위의 평균) |
+| NDCG@K | 관련도 높은 상품이 위쪽에 잘 모였는가? |
+| Recall@K | 정답 전체 중 몇 개가 상위 K개 안에 들어왔는가? |
+
+---
+
+## 10. 실무에서 조심할 것
+
+### 10.1 학습 데이터에만 잘 맞는 문제 (Overfitting)
+
+트리 개수와 깊이를 무작정 늘리면 학습 데이터의 성능은 계속 좋아집니다. 하지만 어느 지점부터는 처음 보는 검색어에서 오히려 성능이 떨어집니다.
+
+| 모델 복잡도 | 학습 데이터 성능 | 검증 데이터 성능 | 상태 |
+| --- | --- | --- | --- |
+| 너무 낮다 (트리 몇 개, 깊이 1) | 낮다 | 낮다 | 과소적합 |
+| 적당하다 | 높다 | 높다 | 적정 |
+| 너무 높다 (트리 수천 개, 깊이 10) | 매우 높다 | 떨어진다 | 과대적합 |
+
+트리 개수와 깊이는 정답이 정해진 값이 아니라, 검증 데이터의 성능을 보며 고르는 **하이퍼파라미터(Hyperparameter)** 입니다.
+
+### 10.2 데이터는 그룹 단위로 나눈다
+
+일반적으로 데이터를 세 부분으로 나눕니다.
+
+| 데이터 | 비율 (흔한 예) | 쓰임 |
+| --- | --- | --- |
+| Training Dataset | 70% | 트리를 학습한다 |
+| Validation Dataset | 15% | 트리 개수, 깊이 같은 하이퍼파라미터를 고른다 |
+| Test Dataset | 15% | 모든 결정이 끝난 뒤 처음 보는 데이터에서의 성능을 마지막에 한 번 잰다 |
+
+순위 학습에서는 이 분할을 **행 단위가 아니라 검색(그룹) 단위로** 해야 합니다. "무선 이어폰" 검색의 상품 일부는 학습에, 나머지는 테스트에 들어가면 모델이 같은 검색의 정보를 이미 본 상태로 평가받아 성능이 부풀려집니다. 이렇게 평가 데이터의 정보가 학습에 새어 들어가는 것을 **데이터 누수(Data Leakage)** 라고 합니다. "무선 이어폰"과 "블루투스 이어폰"처럼 사실상 같은 검색어도 한쪽에 모아 두는 것이 안전합니다. 로그 데이터라면 날짜로 나눠, 과거로 학습하고 미래로 평가하는 것이 실제 운영과 가장 비슷합니다.
+
+### 10.3 학습과 서비스의 Feature를 똑같이 만든다
+
+모델은 Feature 이름을 보지 않고 **몇 번째 값인지**만 봅니다. 학습할 때 순서가 이랬다고 하겠습니다.
+
+```python
+["title_match", "category_match", "review_count", "sold_out"]
+```
+
+서비스에서 실수로 순서를 바꾸면 에러 없이 틀린 점수가 나옵니다.
+
+```python
+["title_match", "review_count", "category_match", "sold_out"]
+```
+
+이제 모델은 리뷰 수 250을 "같은 카테고리인가"로 읽고, 카테고리 일치 여부 1을 리뷰 수로 읽습니다. 이렇게 학습 환경과 서비스 환경의 입력이 달라지는 문제를 **Training-Serving Skew** 라고 합니다. 학습과 서비스가 **같은 Feature 계산 함수를 공유**하고, 모델 파일에 Feature 이름 목록을 함께 저장해 서비스가 시작할 때 대조하면 이 위험을 크게 줄일 수 있습니다.
+
+### 10.4 클릭 로그의 위치 편향
+
+사용자는 위에 있는 상품을 더 많이 클릭합니다. 상품이 좋아서가 아니라 **위에 있어서** 클릭한 것일 수 있습니다. 이 로그를 그대로 Label로 쓰면 모델은 "기존 모델이 위에 올린 상품이 좋은 상품"이라고 배우고, 같은 순서를 되풀이합니다. 이를 **위치 편향(Position Bias)** 이라고 합니다. 구매처럼 더 강한 반응에 높은 등급을 주거나, 순위를 일부 섞어 노출해 편향을 추정하는 방법을 씁니다.
+
+### 10.5 모델도 버전으로 관리한다
+
+모델 파일을 바꾸면 검색 결과가 바뀝니다. 코드 배포와 같은 수준으로 다음 정보를 함께 남겨 두면, 성능이 떨어졌을 때 원인을 찾고 되돌리기 쉽습니다.
+
+```json
+{
+  "model_name": "product_search_ranker",
+  "model_version": "2026.12.09-1",
+  "algorithm": "lambdamart",
+  "feature_names": ["title_match", "category_match", "review_count", "sold_out"],
+  "training_data": "search_logs_2026-11-01_2026-11-30",
+  "n_estimators": 200,
+  "max_depth": 3,
+  "metrics": { "hit_at_1": 0.62, "ndcg_at_5": 0.71 }
+}
+```
+
+---
+
+## 11. 결정 트리 기반 모델과 LLM
+
+검색 시스템에서 LLM과 결정 트리 모델은 함께 쓰이는 경우가 많습니다. 경쟁 관계가 아니라 잘하는 일이 다릅니다.
+
+| | LambdaMART | LLM |
+| --- | --- | --- |
+| 모델 구조 | 얕은 결정 트리 수백 개 | 거대한 신경망 |
+| 입력 | 정리된 숫자 Feature | 자연어, 문서 |
+| 출력 | 순위 점수 | 텍스트, 구조화된 응답 |
+| 학습 | 우리 서비스의 로그로 직접 학습 | 대규모 사전 학습 후 활용 |
+| 추론 비용 | 매우 낮다 (CPU, 밀리초) | 높다 (GPU 또는 API 호출) |
+| 판단 근거 | 트리 분기와 Feature 기여도로 분석 가능 | 근거를 검증하기 어렵다 |
+
+Feature로 정리할 수 있는 신호가 분명하고, 사용자의 과거 선택이 쌓여 있으며, 요청마다 빠르게 순서를 정해야 한다면 LambdaMART가 잘 맞습니다. 문장의 미묘한 의미를 해석해야 하는 판단은 LLM이 낫습니다. 그래서 검색 엔진이 후보를 찾고, LambdaMART가 수백 개를 빠르게 정렬하고, 상위 몇 개만 LLM이 정밀하게 다시 보는 식으로 함께 쓰기도 합니다.
+
+| 단계 | 하는 일 |
+| --- | --- |
+| 검색 엔진 (키워드·벡터 검색) | 검색어와 관련된 상품 후보 수백 개를 찾는다 |
+| Feature 계산 | 후보마다 상품명 일치, 리뷰 수 같은 Feature를 만든다 |
+| LambdaMART | 후보 전체의 점수를 계산해 순서를 정한다 |
+| Top-K | 상위 몇십 개만 남긴다 |
+| LLM 또는 사람의 검토 | 남은 후보를 정밀하게 다시 판단한다 |
+
+검색, 순위 학습, LLM을 각자 잘하는 자리에 두는 구성의 예입니다.
+
+---
+
+## 12. 함께 개발할 때 확인할 것
+
+머신러닝 부분을 코드 리뷰하거나 팀에서 논의할 때는 "어떤 모델을 쓰는가"만으로는 부족합니다. 다음을 함께 확인합니다.
+
+| 검토 대상 | 확인할 것 |
+| --- | --- |
+| 학습 데이터 | 사용자의 반응이 Label로 정확하게 반영되었는가? 위치 편향은 고려했는가? |
+| Feature | 각 Feature는 어떤 판단 근거를 주는가? 학습과 서비스에서 같은 방식으로 계산하는가? |
+| 데이터 분할 | 같은 검색이 학습과 평가에 동시에 들어가지 않았는가? |
+| 학습 파라미터 | 트리 200개, 깊이 3을 고른 근거는 검증 결과에 있는가? |
+| 추론 코드 | 자체 추론 결과가 학습 라이브러리의 `predict()`와 일치하는가? |
+| 성능 평가 | 기존 방식보다 Hit@K, NDCG가 얼마나 나아졌는가? |
+| 모델 배포 | 모델 변경 이력이 남고, 이전 모델로 되돌릴 수 있는가? |
+| 운영 | 새로운 검색어나 상품이 늘면서 성능이 떨어지는 것을 감지할 수 있는가? |
+
+---
+
+## 13. 마무리
+
+- 순위를 사람이 정한 점수 규칙으로 매기면, 숫자의 근거가 없고 새 상황에 잘 맞지 않는다. 쌓인 사용자 반응에서 규칙을 학습할 수 있다
+- 모델이 보는 것은 Feature Vector라는 숫자 배열뿐이고, 정답은 Label로 알려 준다
+- 결정 트리는 질문을 따라 내려가 Leaf Node의 값을 돌려준다. 어떤 질문을 어떤 기준값으로 할지는 데이터가 가장 잘 갈리는 쪽으로 학습이 정한다
+- 그래디언트 부스팅은 얕은 트리를 순서대로 만들며 앞 트리가 남긴 오차(기울기)를 다음 트리가 줄인다. 점수는 모든 트리 값의 합이다
+- 순위 학습은 같은 그룹(검색어) 안의 순서만 비교한다. LightGBM에는 그룹 크기 배열을 넘기고, 같은 그룹의 행은 붙어 있어야 한다
+- LambdaMART는 순서가 뒤집힌 쌍마다 NDCG 변화량만큼의 힘(λ)으로 점수를 고쳐, 위쪽 순위의 실수를 더 무겁게 바로잡는다
+- 점수는 확률이 아니라 같은 그룹 안의 순서를 정하는 값이다
+- 학습한 트리는 숫자가 담긴 파일이다. 서비스는 그 파일을 읽어 비교와 덧셈만으로 점수를 계산한다
+- 평가는 Hit@K와 NDCG로 하고, 데이터는 그룹 단위로 나누며, 학습과 서비스의 Feature 계산을 같게 유지한다
+
+### 이어서 공부할 것
+
+처음부터 머신러닝의 수학을 모두 공부하기보다, 실제 모델이 동작하는 원리와 학습부터 배포까지의 흐름을 먼저 잡는 순서를 권합니다.
+
+| 순서 | 주제 | 배우는 것 | 중요도 |
+| --- | --- | --- | --- |
+| 1 | Supervised Learning | 정답으로 학습하는 기본 구조 | 필수 |
+| 2 | Feature Engineering | 모델이 판단에 쓰는 근거를 만드는 방법 | 필수 |
+| 3 | Decision Tree | 트리 내부의 판단 구조 | 필수 |
+| 4 | Loss Function | 모델이 무엇을 줄이도록 학습하는지 | 필수 |
+| 5 | Gradient Boosting | 여러 트리를 순서대로 학습하는 방법 | 필수 |
+| 6 | Learning to Rank | 분류와 순위 학습의 차이 | 필수 |
+| 7 | LambdaMART | 순위 학습을 부스팅 트리로 푸는 방법 | 필수 |
+| 8 | NDCG, MRR, Recall@K | 검색과 추천의 성능 평가 | 높음 |
+| 9 | Calibration | 점수와 확률의 차이, 점수를 확률로 바꾸는 방법 | 높음 |
+| 10 | SHAP | Feature가 점수에 얼마나 기여했는지 분석 | 높음 |
+| 11 | Model Drift | 운영 중 성능이 떨어지는 것을 감지 | 높음 |
+| 12 | MLOps, MLflow | 모델의 학습, 배포, 버전 관리 | 높음 |
+
+---
+
+#### 📕 Reference
+
+- Christopher J.C. Burges, From RankNet to LambdaRank to LambdaMART: An Overview, Microsoft Research Technical Report MSR-TR-2010-82, 2010
+- Jerome H. Friedman, Greedy Function Approximation: A Gradient Boosting Machine, The Annals of Statistics, Vol. 29, No. 5, 2001
+- Guolin Ke 외, LightGBM: A Highly Efficient Gradient Boosting Decision Tree, NeurIPS 2017
+- Kalervo Järvelin, Jaana Kekäläinen, Cumulated Gain-Based Evaluation of IR Techniques, ACM Transactions on Information Systems, Vol. 20, No. 4, 2002
+- Christopher D. Manning, Prabhakar Raghavan, Hinrich Schütze, 『Introduction to Information Retrieval』, Cambridge University Press, 2008, Chapter 8 "Evaluation in information retrieval", Chapter 15 "Support vector machines and machine learning on documents"
+- Aurélien Géron, 『Hands-On Machine Learning with Scikit-Learn, Keras, and TensorFlow』, 3rd Edition, O'Reilly, 2022, Chapter 6 "Decision Trees", Chapter 7 "Ensemble Learning and Random Forests"
+- LightGBM Documentation, [lightgbm.LGBMRanker](https://lightgbm.readthedocs.io/en/stable/pythonapi/lightgbm.LGBMRanker.html), [Parameters](https://lightgbm.readthedocs.io/en/stable/Parameters.html)
+- scikit-learn Documentation, [Decision Trees](https://scikit-learn.org/stable/modules/tree.html), [Ensembles: Gradient boosting, random forests, bagging, voting, stacking](https://scikit-learn.org/stable/modules/ensemble.html)
