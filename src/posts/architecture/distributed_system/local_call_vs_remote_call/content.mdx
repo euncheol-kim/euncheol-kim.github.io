@@ -350,7 +350,7 @@ account.use('req-1', 1_000);   // 재시도 : 잔액은 그대로 9,000
 
 마지막 줄이 특히 중요합니다. "이 두 데이터는 단 한순간도 어긋나면 안 된다"는 요구가 서비스 경계를 넘나든다면, 통신 방식을 고민하기 전에 **둘을 나눈 것이 맞는지**부터 다시 봐야 합니다. 나눈 뒤 분산 트랜잭션으로 억지로 묶는 것보다, 경계를 다시 긋는 쪽이 대개 더 단순합니다.
 
-비동기 이벤트로 알리는 방식은 [이벤트 기반 아키텍처: 호출 대신 사실을 알린다](/blog/groups/cs/architecture/event_driven_architecture)에서, 데이터를 누가 소유하는지는 [MSA를 지향한다면: 데이터베이스 소유권 설계](/blog/groups/cs/architecture/msa_database_ownership)에서 다뤘습니다.
+비동기 이벤트로 알리는 방식은 [이벤트 기반 아키텍처: 호출 대신 사실을 알린다](/blog/groups/architecture/distributed_system/event_driven_architecture)에서, 데이터를 누가 소유하는지는 [MSA를 지향한다면: 데이터베이스 소유권 설계](/blog/groups/architecture/distributed_system/msa_database_ownership)에서 다뤘습니다.
 
 ---
 

@@ -10,7 +10,7 @@ tags: Search, Hybrid Search, Semantic Search, Vector Search, RRF, BM25
 
 ### 🌱 포스팅 작성 이유
 
-[키워드 검색(Keyword Search): 역색인부터 BM25까지, 검색 엔진의 내부 동작](/blog/groups/cs/search/keyword_search)에서 키워드 검색이 어떻게 문서를 찾고 순위를 매기는지 정리했습니다. 그 글의 마지막에서 본 한계는 분명했습니다. `서버 개발자`로 검색하면 `백엔드 엔지니어 모집`은 단어가 하나도 겹치지 않아 결과에서 빠집니다.
+[키워드 검색(Keyword Search): 역색인부터 BM25까지, 검색 엔진의 내부 동작](/blog/groups/database/search_engine/keyword_search)에서 키워드 검색이 어떻게 문서를 찾고 순위를 매기는지 정리했습니다. 그 글의 마지막에서 본 한계는 분명했습니다. `서버 개발자`로 검색하면 `백엔드 엔지니어 모집`은 단어가 하나도 겹치지 않아 결과에서 빠집니다.
 
 이 한계를 보완하는 것이 의미 기반 검색(Semantic Search)이지만, 그렇다고 키워드 검색을 버리지는 않습니다. 둘을 함께 돌리고 결과를 하나로 합치는 것이 하이브리드 검색(Hybrid Search)입니다. 이 글은 키워드 검색 글에서 이어지며, 같은 채용 공고 예시를 씁니다.
 
@@ -239,7 +239,7 @@ OpenSearch는 `hybrid` 쿼리와 검색 파이프라인으로 같은 일을 합�
 
 | 순서 | 주제 | 내용 |
 | --- | --- | --- |
-| 1\~5 | Keyword Search, Analyzer, Inverted Index, TF-IDF, BM25 | [키워드 검색 글](/blog/groups/cs/search/keyword_search)에서 다뤘다 |
+| 1\~5 | Keyword Search, Analyzer, Inverted Index, TF-IDF, BM25 | [키워드 검색 글](/blog/groups/database/search_engine/keyword_search)에서 다뤘다 |
 | 6 | Embedding & Vector | 텍스트의 의미를 숫자로 나타내는 방식 |
 | 7 | Cosine Similarity | 벡터 사이의 유사도 계산 |
 | 8 | Semantic Search & Vector Search | 의미 기반 검색과 근사 최근접 이웃 탐색(HNSW 등) |

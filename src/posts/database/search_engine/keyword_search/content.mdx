@@ -12,7 +12,7 @@ tags: Search, Keyword Search, Inverted Index, Analyzer, BM25, Full-Text Search
 
 채용 공고 제목에서 "Kotlin"이라는 단어를 찾는 일은 간단해 보입니다. `LIKE '%Kotlin%'` 한 줄이면 됩니다. 그런데 공고가 수백만 개로 늘어나고, 사용자가 "백엔드 채용"으로 검색해도 "백엔드 개발자를 채용합니다"가 나오길 기대하고, 가장 관련 있는 공고가 맨 위에 오길 바라기 시작하면 이 한 줄로는 감당할 수 없습니다.
 
-Elasticsearch, OpenSearch, Lucene 같은 검색 엔진은 이 문제를 **역색인(Inverted Index)** 이라는 자료구조를 중심으로 풉니다. 키워드 검색은 Semantic Search, Vector Search, Hybrid Search, RRF를 이해하기 위한 선수 개념이기도 합니다. 하이브리드 검색은 [하이브리드 검색(Hybrid Search): 키워드 검색과 벡터 검색을 RRF로 합치기](/blog/groups/cs/search/hybrid_search)에서 이어서 다룹니다. 각 기능을 따로 외우기보다, 문서가 들어와서 검색 결과로 나가기까지의 전체 흐름을 한 번에 보는 것을 목표로 정리합니다.
+Elasticsearch, OpenSearch, Lucene 같은 검색 엔진은 이 문제를 **역색인(Inverted Index)** 이라는 자료구조를 중심으로 풉니다. 키워드 검색은 Semantic Search, Vector Search, Hybrid Search, RRF를 이해하기 위한 선수 개념이기도 합니다. 하이브리드 검색은 [하이브리드 검색(Hybrid Search): 키워드 검색과 벡터 검색을 RRF로 합치기](/blog/groups/database/search_engine/hybrid_search)에서 이어서 다룹니다. 각 기능을 따로 외우기보다, 문서가 들어와서 검색 결과로 나가기까지의 전체 흐름을 한 번에 보는 것을 목표로 정리합니다.
 
 ---
 
@@ -771,7 +771,7 @@ Lucene과 Elasticsearch는 이 문제를 **고치지 않고 새로 만드는** �
 
 대신 **문서를 저장한 직후에는 검색되지 않습니다.** 메모리 버퍼에 있는 문서는 새 세그먼트로 만들어져야(Elasticsearch에서는 refresh라고 부르며 기본 1초마다 일어납니다) 검색 대상이 됩니다. 그래서 Elasticsearch를 거의 실시간(Near Real-Time) 검색 엔진이라고 부릅니다.
 
-또 실무에서는 원본 데이터는 관계형 데이터베이스에 두고, 검색 엔진에는 그 사본을 색인해 두는 구성이 흔합니다. 이 경우 DB의 변경이 검색 색인에 반영되기까지 잠시 어긋나는 구간이 생깁니다. 마감된 공고가 몇 초 동안 검색에 더 나올 수 있다는 뜻입니다. 이렇게 잠시 어긋나는 것을 받아들이고 결국 맞추는 방식은 [최종적 일관성(Eventual Consistency)](/blog/groups/cs/distributed_system/eventual_consistency)에서 다뤘습니다.
+또 실무에서는 원본 데이터는 관계형 데이터베이스에 두고, 검색 엔진에는 그 사본을 색인해 두는 구성이 흔합니다. 이 경우 DB의 변경이 검색 색인에 반영되기까지 잠시 어긋나는 구간이 생깁니다. 마감된 공고가 몇 초 동안 검색에 더 나올 수 있다는 뜻입니다. 이렇게 잠시 어긋나는 것을 받아들이고 결국 맞추는 방식은 [최종적 일관성(Eventual Consistency)](/blog/groups/architecture/distributed_system/eventual_consistency)에서 다뤘습니다.
 
 ---
 
@@ -800,7 +800,7 @@ Lucene과 Elasticsearch는 이 문제를 **고치지 않고 새로 만드는** �
 | 검색어 | 기술 이름, 상품 번호, 에러 코드, 고유명사 | 바꿔 말한 표현, 자연어 질문 |
 | 예 | `Kotlin`, `JDK 25`, `ERR_CONNECTION_REFUSED` | `서버 개발자` ↔ `백엔드 엔지니어` |
 
-약한 곳은 단어 대신 **의미**를 비교하는 의미 기반 검색(Semantic Search)이 메웁니다. 그리고 둘 중 하나를 고르는 대신, 둘을 함께 돌리고 결과를 합치는 것이 하이브리드 검색(Hybrid Search)입니다. 이 내용은 [하이브리드 검색(Hybrid Search): 키워드 검색과 벡터 검색을 RRF로 합치기](/blog/groups/cs/search/hybrid_search)에서 이어서 정리했습니다.
+약한 곳은 단어 대신 **의미**를 비교하는 의미 기반 검색(Semantic Search)이 메웁니다. 그리고 둘 중 하나를 고르는 대신, 둘을 함께 돌리고 결과를 합치는 것이 하이브리드 검색(Hybrid Search)입니다. 이 내용은 [하이브리드 검색(Hybrid Search): 키워드 검색과 벡터 검색을 RRF로 합치기](/blog/groups/database/search_engine/hybrid_search)에서 이어서 정리했습니다.
 
 ---
 
@@ -855,11 +855,11 @@ GET job-postings/_search
 - Posting List를 문서 번호순으로 정렬해 두기 때문에 교집합을 한 번에 훑고, 차이로 압축하고, 건너뛸 수 있다. 위치를 함께 저장하면 구문 검색도 된다
 - BM25는 자주 나올수록(TF, 단 포화), 드문 단어일수록(IDF), 짧은 문서일수록 높은 점수를 준다. 점수는 확률이 아니며 검색어끼리 비교할 수 없다
 - 세그먼트는 고치지 않고 새로 만들고 합친다. 그래서 저장 직후 잠시 검색되지 않는 구간이 있다
-- 키워드 검색은 정확한 기술 이름과 식별자에 강하고, 바꿔 말한 표현에 약하다. 약한 곳은 Semantic Search가 메우고, 둘을 합친 것이 [하이브리드 검색](/blog/groups/cs/search/hybrid_search)이다
+- 키워드 검색은 정확한 기술 이름과 식별자에 강하고, 바꿔 말한 표현에 약하다. 약한 곳은 Semantic Search가 메우고, 둘을 합친 것이 [하이브리드 검색](/blog/groups/database/search_engine/hybrid_search)이다
 
 ### 이어서 공부할 것
 
-최종 목표인 하이브리드 검색까지 가려면 다음 순서가 자연스럽습니다. 이 글은 1\~5를 다뤘고, 6\~9는 [하이브리드 검색 글](/blog/groups/cs/search/hybrid_search)에서 이어집니다.
+최종 목표인 하이브리드 검색까지 가려면 다음 순서가 자연스럽습니다. 이 글은 1\~5를 다뤘고, 6\~9는 [하이브리드 검색 글](/blog/groups/database/search_engine/hybrid_search)에서 이어집니다.
 
 | 순서 | 주제 | 내용 |
 | --- | --- | --- |

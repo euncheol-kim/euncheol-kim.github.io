@@ -10,7 +10,7 @@ tags: AI, Decision Model, Scoring, Threshold, Decision Table, Hybrid Search
 
 ### 🌱 포스팅 작성 이유
 
-[하이브리드 검색](/blog/groups/cs/search/hybrid_search)을 정리하면서 키워드 검색과 벡터 검색의 결과를 RRF로 합쳐 순위를 만드는 데까지 왔습니다. 그런데 순위가 나왔다고 시스템이 할 일이 끝나지는 않습니다. 1위 문서의 점수가 낮다면 그대로 보여 줘야 할까요, 검색어를 바꿔 다시 찾아야 할까요?
+[하이브리드 검색](/blog/groups/database/search_engine/hybrid_search)을 정리하면서 키워드 검색과 벡터 검색의 결과를 RRF로 합쳐 순위를 만드는 데까지 왔습니다. 그런데 순위가 나왔다고 시스템이 할 일이 끝나지는 않습니다. 1위 문서의 점수가 낮다면 그대로 보여 줘야 할까요, 검색어를 바꿔 다시 찾아야 할까요?
 
 점수와 순위는 **판단의 근거**이지 **판단 그 자체**가 아닙니다. 근거를 보고 실제로 무엇을 할지 정하는 체계를 Decision Model(의사결정 모델)이라고 합니다. 이 글에서는 Decision Model이 무엇인지, 왜 점수 계산과 따로 생각해야 하는지를 정리합니다.
 
@@ -389,7 +389,7 @@ AI 시스템에는 "Model"이라는 이름이 붙은 것이 여러 개 등장합
 | 코사인 유사도 | 조심해서 | 범위는 정해져 있지만, 어느 값부터 "관련 있다"인지는 임베딩 모델마다 다르다 |
 | Reranker 점수, 보정된 확률 | 비교적 낫다 | 검색어와 문서 쌍마다 관련도를 직접 평가하고, 확률처럼 해석되도록 맞출 수 있다 |
 
-[키워드 검색 글](/blog/groups/cs/search/keyword_search)에서 "BM25 점수는 확률이 아니고 검색어끼리 비교할 수 없다"고 정리한 성질이 여기서 다시 중요해집니다. 점수가 의미하는 바를 실제 관련도에 맞게 조정하는 일을 Score Calibration이라고 하며, Decision Model의 Threshold가 제대로 동작하려면 이 과정이 필요한 경우가 많습니다.
+[키워드 검색 글](/blog/groups/database/search_engine/keyword_search)에서 "BM25 점수는 확률이 아니고 검색어끼리 비교할 수 없다"고 정리한 성질이 여기서 다시 중요해집니다. 점수가 의미하는 바를 실제 관련도에 맞게 조정하는 일을 Score Calibration이라고 하며, Decision Model의 Threshold가 제대로 동작하려면 이 과정이 필요한 경우가 많습니다.
 
 ### 6.2 Decision Model은 표준 부품이 아니다
 
